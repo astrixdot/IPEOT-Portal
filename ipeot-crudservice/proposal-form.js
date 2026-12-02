@@ -1,14 +1,50 @@
 const CATEGORIES = ["scheduled", "unscheduled", "short_term"];
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 
-function planningFields(body) {
+function planningFields(body, category) {
   const raw = body?.priority;
   const priority = raw == null || raw === "" ? null : Number(raw);
   if (priority != null && (!Number.isInteger(priority) || priority < 1 || priority > 5)) return { error: "invalid_priority" };
   const preferredQuarter = textValue(body?.preferredQuarter, 2).toUpperCase();
   if (preferredQuarter && !QUARTERS.includes(preferredQuarter)) return { error: "invalid_quarter" };
-  const intake = body?.category === "unscheduled" || body?.intake === "in_year" ? "in_year" : "awp";
+  if (category === "scheduled") {
+    if (priority == null) return { error: "priority_required" };
+    if (!preferredQuarter) return { error: "quarter_required" };
+  }
+  const intake = category === "scheduled" ? "awp" : "in_year";
   return { priority, preferredQuarter: preferredQuarter || null, intake };
+}
+
+function brdFields(body) {
+  const problemStatement = textValue(body?.problemStatement, 4000);
+  const scopeOfWork = textValue(body?.scopeOfWork, 4000);
+  const expectedDeliverables = textValue(body?.expectedDeliverables, 4000);
+  const equipmentDetails = textValue(body?.equipmentDetails, 2000);
+  if (problemStatement.length < 20) return { error: "problem_statement_required" };
+  if (scopeOfWork.length < 20) return { error: "scope_required" };
+  if (expectedDeliverables.length < 10) return { error: "deliverables_required" };
+
+  const officers = body?.officers && typeof body.officers === "object" ? body.officers : {};
+  const l3Cpf = cleanCpf(officers.l3Cpf ?? body?.l3Cpf);
+  const l2Cpf = cleanCpf(officers.l2Cpf ?? body?.l2Cpf);
+  const coordinatorCpf = cleanCpf(officers.coordinatorCpf ?? body?.coordinatorCpf);
+  if (!l3Cpf) return { error: "l3_cpf_required" };
+  if (!l2Cpf) return { error: "l2_cpf_required" };
+  if (!coordinatorCpf) return { error: "coordinator_cpf_required" };
+
+  return {
+    problemStatement,
+    scopeOfWork,
+    expectedDeliverables,
+    equipmentDetails,
+    officers: { l3Cpf, l2Cpf, coordinatorCpf },
+  };
+}
+
+function cleanCpf(value) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (digits.length < 5 || digits.length > 12) return "";
+  return digits;
 }
 
 function textValue(value, max = 2000) {
@@ -29,10 +65,14 @@ export function validateProposal(study, body) {
   const category = String(body?.category || "");
   if (!allowed.includes(category)) return { error: "invalid_category" };
   const asset = textValue(body?.asset, 120);
-  const plan = planningFields(body);
+  if (!asset) return { error: "installation_required" };
+  const plan = planningFields(body, category);
   if (plan.error) return plan;
-  if (schema?.kind === "structure-sia") return validateSia(schema, body, { title, category, asset, ...plan });
-  if (schema?.kind === "structure-life") return validateLife(schema, body, { title, category, asset, ...plan });
+  const brd = brdFields(body);
+  if (brd.error) return brd;
+  const base = { title, category, asset, ...plan, ...brd };
+  if (schema?.kind === "structure-sia") return validateSia(schema, body, base);
+  if (schema?.kind === "structure-life") return validateLife(schema, body, base);
   const answers = {};
   (study.inputs || []).forEach((_label, index) => {
     answers[String(index)] = textValue(body?.answers?.[index] ?? body?.answers?.[String(index)]);
@@ -41,7 +81,21 @@ export function validateProposal(study, body) {
   (study.specimens || []).forEach((_label, index) => {
     specimens[String(index)] = textValue(body?.specimens?.[index] ?? body?.specimens?.[String(index)]);
   });
-  return { value: { title, category, asset, ...plan, form: { asset, answers, specimens } } };
+  return {
+    value: {
+      ...base,
+      form: {
+        asset,
+        answers,
+        specimens,
+        problemStatement: brd.problemStatement,
+        scopeOfWork: brd.scopeOfWork,
+        expectedDeliverables: brd.expectedDeliverables,
+        equipmentDetails: brd.equipmentDetails,
+        officers: brd.officers,
+      },
+    },
+  };
 }
 
 function platformValue(schema, body) {
@@ -62,7 +116,16 @@ function validateLife(schema, body, base) {
   return {
     value: {
       ...base,
-      form: { asset: base.asset, platform: checked.platform, fields: shared },
+      form: {
+        asset: base.asset,
+        platform: checked.platform,
+        fields: shared,
+        problemStatement: base.problemStatement,
+        scopeOfWork: base.scopeOfWork,
+        expectedDeliverables: base.expectedDeliverables,
+        equipmentDetails: base.equipmentDetails,
+        officers: base.officers,
+      },
     },
   };
 }
@@ -109,7 +172,16 @@ function validateSia(schema, body, base) {
   return {
     value: {
       ...base,
-      form: { asset: base.asset, platform: checked.platform, modifications },
+      form: {
+        asset: base.asset,
+        platform: checked.platform,
+        modifications,
+        problemStatement: base.problemStatement,
+        scopeOfWork: base.scopeOfWork,
+        expectedDeliverables: base.expectedDeliverables,
+        equipmentDetails: base.equipmentDetails,
+        officers: base.officers,
+      },
     },
   };
 }

@@ -12,8 +12,20 @@ import {
   sendDueReminders,
   stageActions,
 } from "../awp-flow.js";
+import { projectScopeClause } from "../scope.js";
 
 const portal = Router();
+
+const PIPELINE = [
+  { code: "submitted", label: "Submitted" },
+  { code: "department_review", label: "Dept review" },
+  { code: "incharge_review", label: "I/C review" },
+  { code: "hod_endorsed", label: "HOD" },
+  { code: "pcc_consolidation", label: "PCC" },
+  { code: "hoi_review", label: "HOI" },
+  { code: "tac_review", label: "TAC" },
+  { code: "director_approved", label: "Director" },
+];
 
 portal.get("/dashboard", requirePermission("dashboards.read"), async (req, res) => {
   const userId = req.session.user.id;
@@ -93,6 +105,186 @@ portal.get("/dashboard", requirePermission("dashboards.read"), async (req, res) 
     awp = cycles.rows[0] || null;
   }
   res.json({ data: { ...rows[0], statuses: statuses.rows, tasks, proposals, awp } });
+});
+
+portal.get("/dashboard/mis", requirePermission("dashboards.read"), async (req, res) => {
+  const scope = projectScopeClause(req.session.user, 1);
+  const params = [...scope.params];
+  const filters = [];
+  let next = scope.next;
+
+  const departmentId = req.query.departmentId ? Number(req.query.departmentId) : null;
+  const workCentreId = req.query.workCentreId ? Number(req.query.workCentreId) : null;
+  const category = typeof req.query.category === "string" && req.query.category !== "all" ? req.query.category : null;
+  const fy = typeof req.query.fy === "string" && req.query.fy !== "all" ? req.query.fy : null;
+
+  if (Number.isInteger(departmentId) && departmentId > 0) {
+    filters.push(`p.department_id = $${next++}`);
+    params.push(departmentId);
+  }
+  if (Number.isInteger(workCentreId) && workCentreId > 0) {
+    filters.push(`p.work_centre_id = $${next++}`);
+    params.push(workCentreId);
+  }
+  if (category && ["scheduled", "unscheduled", "short_term"].includes(category)) {
+    filters.push(`p.project_category = $${next++}::ipeot.project_category`);
+    params.push(category);
+  }
+  if (fy) {
+    const year = Number(String(fy).slice(0, 4));
+    if (Number.isInteger(year) && year > 2000) {
+      filters.push(`EXTRACT(YEAR FROM p.created_at) = $${next++}`);
+      params.push(year);
+    }
+  }
+
+  const where = [`(${scope.sql})`, ...filters].join(" AND ");
+
+  const summary = await pool.query(
+    `SELECT
+       count(*) FILTER (WHERE p.status NOT IN ('closed', 'cancelled', 'removed', 'rejected', 'published', 'short_term_closed'))::int AS active,
+       count(*) FILTER (WHERE p.status IN (
+         'submitted','department_review','clarification','incharge_review','plan_scheduled','plan_unscheduled',
+         'hod_endorsed','pcc_consolidation','hoi_review','tac_review','scope_modification','in_review'
+       ))::int AS pending,
+       count(*) FILTER (WHERE p.status IN ('published','director_approved','authorized','in_year_approved','short_term_closed'))::int AS published,
+       count(*)::int AS total
+     FROM ipeot.projects p
+     WHERE ${where}`,
+    params,
+  );
+
+  const overdue = await pool.query(
+    `SELECT count(*)::int AS overdue
+     FROM ipeot.workflow_tasks t
+     JOIN ipeot.workflow_instances i ON i.id = t.instance_id
+     JOIN ipeot.projects p ON p.id = i.project_id
+     WHERE t.status = 'pending' AND t.due_at IS NOT NULL AND t.due_at < now() AND ${where}`,
+    params,
+  );
+
+  const pipeline = await pool.query(
+    `SELECT p.status, count(*)::int AS count
+     FROM ipeot.projects p
+     WHERE ${where}
+     GROUP BY p.status`,
+    params,
+  );
+  const statusMap = Object.fromEntries(pipeline.rows.map((row) => [row.status, row.count]));
+
+  const byCategory = await pool.query(
+    `SELECT p.project_category::text AS category, count(*)::int AS count
+     FROM ipeot.projects p WHERE ${where} GROUP BY p.project_category`,
+    params,
+  );
+  const byDepartment = await pool.query(
+    `SELECT d.code, d.name, count(*)::int AS count
+     FROM ipeot.projects p
+     JOIN ipeot.departments d ON d.id = p.department_id
+     WHERE ${where}
+     GROUP BY d.code, d.name
+     ORDER BY count DESC, d.code`,
+    params,
+  );
+  const byWorkCentre = await pool.query(
+    `SELECT COALESCE(w.code, 'UNASSIGNED') AS code, COALESCE(w.name, 'Unassigned') AS name, count(*)::int AS count
+     FROM ipeot.projects p
+     LEFT JOIN ipeot.work_centres w ON w.id = p.work_centre_id
+     WHERE ${where}
+     GROUP BY w.code, w.name
+     ORDER BY count DESC
+     LIMIT 12`,
+    params,
+  );
+
+  const turnaround = await pool.query(
+    `SELECT t.stage_code AS "stageCode",
+            COALESCE(m.stage_name, t.stage_code) AS "stageName",
+            avg(EXTRACT(EPOCH FROM (COALESCE(t.completed_at, now()) - t.created_at)) / 86400.0)::numeric(10,1) AS "avgDays",
+            max(s.target_days)::int AS "targetDays",
+            count(*)::int AS samples
+     FROM ipeot.workflow_tasks t
+     JOIN ipeot.workflow_instances i ON i.id = t.instance_id
+     JOIN ipeot.projects p ON p.id = i.project_id
+     LEFT JOIN ipeot.approval_matrix m
+       ON m.stage_code = t.stage_code AND m.project_category = p.project_category
+      AND m.applies_to = i.applies_to AND m.active AND m.department_id IS NULL
+     LEFT JOIN ipeot.sla_rules s ON s.stage_code = t.stage_code AND s.active
+      AND (s.project_category IS NULL OR s.project_category = p.project_category)
+     WHERE ${where}
+     GROUP BY t.stage_code, m.stage_name
+     ORDER BY "avgDays" DESC NULLS LAST
+     LIMIT 10`,
+    params,
+  );
+
+  const escalations = await pool.query(
+    `SELECT t.id, COALESCE(m.stage_name, t.stage_code) AS "stageName", t.stage_code AS "stageCode",
+            t.due_at AS "dueAt",
+            GREATEST(0, EXTRACT(DAY FROM (now() - t.due_at)))::int AS "overdueDays",
+            p.title AS "projectTitle", pr.id AS "proposalId", pr.proposal_number AS "proposalNumber",
+            d.code AS "departmentCode"
+     FROM ipeot.workflow_tasks t
+     JOIN ipeot.workflow_instances i ON i.id = t.instance_id
+     JOIN ipeot.projects p ON p.id = i.project_id
+     JOIN ipeot.departments d ON d.id = p.department_id
+     LEFT JOIN ipeot.proposals pr ON pr.project_id = p.id
+     LEFT JOIN ipeot.approval_matrix m
+       ON m.stage_code = t.stage_code AND m.project_category = p.project_category
+      AND m.applies_to = i.applies_to AND m.active AND m.department_id IS NULL
+     WHERE t.status = 'pending' AND t.due_at IS NOT NULL AND t.due_at < now() AND ${where}
+     ORDER BY t.due_at ASC
+     LIMIT 20`,
+    params,
+  );
+
+  const awp = await pool.query(
+    `SELECT c.id, c.year, c.title, c.status,
+            c.window_open AS "windowOpen", c.window_close AS "windowClose",
+            (SELECT count(*)::int FROM ipeot.projects p WHERE p.awp_cycle_id = c.id) AS filed,
+            (SELECT count(*)::int FROM ipeot.awp_package_tasks t WHERE t.awp_cycle_id = c.id AND t.status = 'completed') AS completedTasks,
+            (SELECT count(*)::int FROM ipeot.awp_package_tasks t WHERE t.awp_cycle_id = c.id) AS totalTasks
+     FROM ipeot.awp_cycles c
+     ORDER BY (c.status = 'open') DESC, c.year DESC, c.id DESC
+     LIMIT 1`,
+  );
+
+  const filterOptions = await pool.query(
+    `SELECT
+       (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'code', code, 'name', name) ORDER BY code), '[]'::jsonb)
+          FROM ipeot.departments WHERE active) AS departments,
+       (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'code', code, 'name', name) ORDER BY code), '[]'::jsonb)
+          FROM ipeot.work_centres WHERE active) AS "workCentres"`,
+  );
+
+  const avgTurnaround = turnaround.rows.length
+    ? Number((turnaround.rows.reduce((sum, row) => sum + Number(row.avgDays || 0), 0) / turnaround.rows.length).toFixed(1))
+    : 0;
+
+  res.json({
+    data: {
+      summary: {
+        ...summary.rows[0],
+        overdue: overdue.rows[0]?.overdue || 0,
+        avgTurnaround,
+        awpCompletion: awp.rows[0]?.totalTasks
+          ? Math.round((100 * (awp.rows[0].completedTasks || 0)) / awp.rows[0].totalTasks)
+          : 0,
+      },
+      pipeline: PIPELINE.map((stage) => ({ ...stage, count: statusMap[stage.code] || 0 })),
+      byCategory: byCategory.rows,
+      byDepartment: byDepartment.rows,
+      byWorkCentre: byWorkCentre.rows,
+      turnaround: turnaround.rows,
+      escalations: escalations.rows,
+      awp: awp.rows[0] || null,
+      filters: filterOptions.rows[0],
+      scope: {
+        roles: (req.session.user.roles || []).map((role) => role.code),
+        departmentId: req.session.user.departmentId,
+      },
+    },
+  });
 });
 
 portal.get("/projects", requirePermission("projects.read"), async (req, res) => {

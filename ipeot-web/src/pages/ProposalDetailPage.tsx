@@ -48,6 +48,11 @@ type Detail = {
     answers?: Record<string, string>;
     specimens?: Record<string, string>;
     fields?: Record<string, string>;
+    problemStatement?: string;
+    scopeOfWork?: string;
+    expectedDeliverables?: string;
+    equipmentDetails?: string;
+    officers?: { l3Cpf?: string; l2Cpf?: string; coordinatorCpf?: string };
     modifications?: { code: string; name: string; sampleReport: string; count: number; shared: Record<string, string>; items: Record<string, string>[] }[];
   };
 };
@@ -143,16 +148,16 @@ export function ProposalDetailPage() {
   const canResubmit = data?.status === "draft" || data?.status === "scope_modification";
   return (
     <div>
-      <Link className="text-sm text-ink hover:text-accent" to="/proposals">All proposals</Link>
+      <Link className="text-sm text-ink hover:text-teal-ink" to="/proposals">All proposals</Link>
       {query.isError ? <Banner>{errorText(query.error)}</Banner> : null}
       {submit.isError ? <Banner>{errorText(submit.error)}</Banner> : null}
       {message ? <Banner>{message}</Banner> : null}
       {data ? (
         <>
           <PageHeader title={data.title} detail={`${data.proposalNumber} · ${data.departmentName} · ${data.typeName}`} />
-          <p className="mb-4 text-sm text-slate-600">{statusLabel(data.projectCategory)} · {statusLabel(data.status)}{data.intake === "in_year" ? " · in-year" : ""}{data.priority ? ` · priority ${data.priority}` : ""}{data.preferredQuarter ? ` · preferred ${data.preferredQuarter}` : ""}{data.finalQuarter ? ` · ${data.finalQuarter}` : ""}{data.awpTitle ? ` · ${data.awpTitle}` : ""}{data.sampleReport ? ` · Sample ${data.sampleReport}` : ""}{data.form.asset ? ` · ${data.form.asset}` : ""}</p>
+          <p className="mb-4 text-sm text-ink-2">{statusLabel(data.projectCategory)} · {statusLabel(data.status)}{data.intake === "in_year" ? " · in-year" : ""}{data.priority ? ` · priority ${data.priority}` : ""}{data.preferredQuarter ? ` · preferred ${data.preferredQuarter}` : ""}{data.finalQuarter ? ` · ${data.finalQuarter}` : ""}{data.awpTitle ? ` · ${data.awpTitle}` : ""}{data.sampleReport ? ` · Sample ${data.sampleReport}` : ""}{data.form.asset ? ` · ${data.form.asset}` : ""}</p>
           {data.scheduleDecision || data.dependencyNote || data.scopeNote || data.jobTags || data.rejectionReason || data.removalReason || data.shortTermOutcome ? (
-            <section className="mb-4 space-y-1 rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">
+            <section className="mb-4 space-y-1 rounded-lg border border-line bg-surface p-4 text-sm text-ink-2">
               {data.scheduleDecision ? <p>Schedule: {statusLabel(data.scheduleDecision)}</p> : null}
               {data.dependencyNote ? <p>Dependency: {data.dependencyNote}</p> : null}
               {data.scopeNote ? <p>Scope note: {data.scopeNote}</p> : null}
@@ -168,12 +173,27 @@ export function ProposalDetailPage() {
               {data.files?.map((file) => (
                 <li key={file.id}>
                   <button className="text-ink underline" type="button" onClick={() => void downloadFile(data.id, file)}>{file.fileName}</button>
-                  <span className="text-slate-500"> · {Math.max(1, Math.round(file.sizeBytes / 1024))} KB</span>
+                  <span className="text-ink-3"> · {Math.max(1, Math.round(file.sizeBytes / 1024))} KB</span>
                 </li>
               ))}
             </ul>
           ) : null}
           {data.form.platform ? <p className="mb-4 text-sm">Platform {data.form.platform}</p> : null}
+          {(data.form.problemStatement || data.form.scopeOfWork || data.form.expectedDeliverables || data.form.officers) ? (
+            <section className="mb-4 space-y-3 rounded-card border border-line bg-surface p-4 text-sm shadow-card">
+              <h2 className="font-display text-base font-semibold text-ink">Standard requisition</h2>
+              {data.form.problemStatement ? <p><span className="text-ink-3">Problem. </span>{data.form.problemStatement}</p> : null}
+              {data.form.scopeOfWork ? <p><span className="text-ink-3">Scope. </span>{data.form.scopeOfWork}</p> : null}
+              {data.form.expectedDeliverables ? <p><span className="text-ink-3">Deliverables. </span>{data.form.expectedDeliverables}</p> : null}
+              {data.form.equipmentDetails ? <p><span className="text-ink-3">Equipment. </span>{data.form.equipmentDetails}</p> : null}
+              {data.form.officers ? (
+                <p>
+                  <span className="text-ink-3">Officers. </span>
+                  L-3 {data.form.officers.l3Cpf || "—"} · L-2 {data.form.officers.l2Cpf || "—"} · Coordinator {data.form.officers.coordinatorCpf || "—"}
+                </p>
+              ) : null}
+            </section>
+          ) : null}
           <div className="mb-6 flex gap-2">
             <button type="button" className={tab === "proposal" ? btn : btnGhost} onClick={() => setTab("proposal")}>Proposal</button>
             <button type="button" className={tab === "guidelines" ? btn : btnGhost} onClick={() => setTab("guidelines")}>General guidelines</button>
@@ -181,13 +201,21 @@ export function ProposalDetailPage() {
           {tab === "guidelines" ? <StudyGuidelines category={data.projectCategory} proposalId={data.id} /> : null}
           {tab === "proposal" ? <>
           {canResubmit && can(session.data?.user, "proposals.submit") ? (
-            <button className={`${btn} mb-6`} type="button" disabled={submit.isPending} onClick={() => submit.mutate()}>
-              {submit.isPending ? "Submitting…" : "Submit for review"}
-            </button>
+            <div className="mb-6 rounded-card border border-teal/30 bg-teal-soft p-4">
+              <p className="text-sm font-semibold text-teal-ink">Ready to submit</p>
+              <p className="mt-1 text-sm text-ink-2">
+                {data.projectCategory === "scheduled"
+                  ? "Submitting files this proposal into the open AWP window and starts PCC routing."
+                  : "Submitting routes this proposal through the work centre coordinator path to PCC."}
+              </p>
+              <button className={`${btn} mt-3`} type="button" disabled={submit.isPending} onClick={() => submit.mutate()}>
+                {submit.isPending ? "Submitting…" : "Submit for review"}
+              </button>
+            </div>
           ) : null}
           {task ? (
             <form
-              className="mb-6 space-y-3 rounded-lg border border-slate-200 bg-white p-4"
+              className="mb-6 space-y-3 rounded-lg border border-line bg-surface p-4"
               onSubmit={(event) => {
                 event.preventDefault();
                 review.mutate({
@@ -218,7 +246,7 @@ export function ProposalDetailPage() {
                       {item.code} · {item.name}
                     </label>
                   ))}
-                  <p className="text-xs text-slate-500">Leave this blank to use the routing matrix for the study.</p>
+                  <p className="text-xs text-ink-3">Leave this blank to use the routing matrix for the study.</p>
                 </fieldset>
               ) : null}
               {chosen === "reroute" ? (
@@ -289,7 +317,7 @@ export function ProposalDetailPage() {
           {(data.reviews || []).length > 0 ? (
             <section className="mb-6 space-y-2">
               {data.reviews?.map((item, index) => (
-                <p key={index} className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                <p key={index} className="rounded-md bg-surface-2 px-3 py-2 text-sm text-ink-2">
                   {[item.actorName, item.actorCpf, statusLabel(item.action || item.stageCode), formatWhen(item.completedAt), item.remarks].filter(Boolean).join(" · ")}
                 </p>
               ))}
@@ -297,29 +325,29 @@ export function ProposalDetailPage() {
           ) : null}
           <div className="space-y-4">
             {(data.inputs || []).map((input, index) => (
-              <section key={input} className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+              <section key={input} className="rounded-lg border border-line bg-surface p-4 text-sm">
                 <h2 className="font-medium">{input}</h2>
-                <p className="mt-2 whitespace-pre-wrap text-slate-700">{data.form.answers?.[String(index)] || "—"}</p>
+                <p className="mt-2 whitespace-pre-wrap text-ink-2">{data.form.answers?.[String(index)] || "—"}</p>
               </section>
             ))}
             {(data.specimens || []).map((specimen, index) => (
-              <section key={specimen} className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+              <section key={specimen} className="rounded-lg border border-line bg-surface p-4 text-sm">
                 <h2 className="font-medium">{specimen}</h2>
-                <p className="mt-2 text-slate-700">{data.form.specimens?.[String(index)] || "—"}</p>
+                <p className="mt-2 text-ink-2">{data.form.specimens?.[String(index)] || "—"}</p>
               </section>
             ))}
             {Object.entries(data.form.fields || {}).map(([key, value]) => (
-              <section key={key} className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+              <section key={key} className="rounded-lg border border-line bg-surface p-4 text-sm">
                 <h2 className="font-medium">{key}</h2>
-                <p className="mt-2 text-slate-700">{value || "—"}</p>
+                <p className="mt-2 text-ink-2">{value || "—"}</p>
               </section>
             ))}
             {(data.form.modifications || []).map((modification) => (
-              <section key={modification.code} className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+              <section key={modification.code} className="rounded-lg border border-line bg-surface p-4 text-sm">
                 <h2 className="font-medium">{modification.name} · sample {modification.sampleReport}</h2>
-                <p className="mt-2 text-slate-600">{Object.entries(modification.shared).map(([key, value]) => `${key}: ${value || "—"}`).join(" · ")}</p>
+                <p className="mt-2 text-ink-2">{Object.entries(modification.shared).map(([key, value]) => `${key}: ${value || "—"}`).join(" · ")}</p>
                 {modification.items.map((item, index) => (
-                  <p key={index} className="mt-1 text-slate-700">Item {index + 1}: {Object.entries(item).map(([key, value]) => `${key} ${value || "—"}`).join(", ")}</p>
+                  <p key={index} className="mt-1 text-ink-2">Item {index + 1}: {Object.entries(item).map(([key, value]) => `${key} ${value || "—"}`).join(", ")}</p>
                 ))}
               </section>
             ))}

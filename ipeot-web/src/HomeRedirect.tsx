@@ -1,0 +1,16 @@
+import { Navigate } from "react-router";
+import { can, isPccCoordinator, isWcCoordinator } from "./access";
+import { useSession } from "./auth";
+
+export function HomeRedirect() {
+  const session = useSession();
+  const user = session.data?.user;
+  if (!user) return <Navigate to="/login" replace />;
+  if (isPccCoordinator(user)) return <Navigate to="/pcc" replace />;
+  if (isWcCoordinator(user)) return <Navigate to="/wc" replace />;
+  if (can(user, "dashboards.read")) return <Navigate to="/dashboard" replace />;
+  if (can(user, "lims.read")) return <Navigate to="/lims" replace />;
+  if (can(user, "workflow.act")) return <Navigate to="/inbox" replace />;
+  if (can(user, "proposals.read")) return <Navigate to="/proposals" replace />;
+  return <Navigate to="/projects" replace />;
+}

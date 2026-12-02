@@ -1,27 +1,37 @@
 import type { ReactNode } from "react";
+import { Inbox } from "lucide-react";
+import { Banner as RichBanner, EmptyState, PageHeader as RichPageHeader } from "./components/ui/primitives";
 
+/** Primary action — navy / teal in dark mode */
 export const btn =
-  "inline-flex items-center rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper hover:bg-ink/85 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-navy-2 px-3.5 py-2 text-sm font-medium text-white hover:bg-navy disabled:opacity-50 dark:bg-teal dark:text-navy dark:hover:brightness-110";
 export const btnGhost =
-  "inline-flex items-center rounded-full border border-line bg-paper px-4 py-2 text-sm font-medium text-ink hover:bg-canvas disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3.5 py-2 text-sm font-medium text-ink hover:bg-surface-2 disabled:opacity-50";
 export const field =
-  "w-full rounded-xl border border-line bg-paper px-3 py-2.5 text-sm text-ink outline-none focus:border-ink";
+  "h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-ink-3 outline-none transition-colors hover:border-cyan focus:border-cyan";
 
-export function PageHeader({ title, detail }: { title: string; detail?: string }) {
+/** Compatibility PageHeader used by existing pages */
+export function PageHeader({ title, detail, actions }: { title: string; detail?: string; actions?: ReactNode }) {
+  return <RichPageHeader eyebrow="IPEOT" title={title} description={detail} actions={actions} />;
+}
+
+/** Simple error banner (children-only API used across pages) */
+export function Banner({ children }: { children: ReactNode }) {
   return (
-    <header className="mb-6">
-      <h1 className="text-2xl font-semibold tracking-tight text-ink">{title}</h1>
-      {detail ? <p className="mt-1 max-w-3xl text-sm text-mute">{detail}</p> : null}
-    </header>
+    <RichBanner tone="critical" title="Something went wrong" className="mb-4">
+      {children}
+    </RichBanner>
   );
 }
 
-export function Banner({ children }: { children: ReactNode }) {
-  return <p className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{children}</p>;
-}
-
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-2xl border border-dashed border-line bg-paper px-4 py-8 text-center text-sm text-mute">{children}</p>;
+  return (
+    <div className="rounded-card border border-dashed border-line bg-surface">
+      <EmptyState icon={Inbox} title="Nothing here yet">
+        {children}
+      </EmptyState>
+    </div>
+  );
 }
 
 export function formatWhen(value: string | null | undefined) {

@@ -83,6 +83,34 @@ proposals.get("/guidelines", requirePermission("proposals.read"), async (req, re
   });
 });
 
+proposals.get("/awp-window", requirePermission("proposals.read"), async (_req, res) => {
+  const { rows } = await pool.query(
+    `SELECT id, year, title, status,
+            window_open AS "windowOpen", window_close AS "windowClose",
+            invitation_sent_at AS "invitationSentAt",
+            (window_open <= now() AND window_close >= now() AND status = 'open') AS "accepting",
+            GREATEST(0, EXTRACT(DAY FROM (window_close - now())))::int AS "daysRemaining",
+            (SELECT count(*)::int FROM ipeot.projects p WHERE p.awp_cycle_id = c.id) AS filed
+     FROM ipeot.awp_cycles c
+     ORDER BY (status = 'open') DESC, year DESC, id DESC
+     LIMIT 1`,
+  );
+  const cycle = rows[0] || null;
+  res.json({
+    data: {
+      cycle,
+      canFileScheduled: Boolean(cycle?.accepting),
+      message: !cycle
+        ? "No AWP cycle has been opened yet. You can still file unscheduled or short-term proposals."
+        : cycle.accepting
+          ? `AWP ${cycle.year} is open for scheduled proposals until the window closes.`
+          : cycle.status === "open"
+            ? "The AWP cycle exists but the submission window is not open right now. File unscheduled or short-term work, or wait for PCC to open the window."
+            : "The latest AWP cycle is closed. Scheduled proposals cannot be filed until PCC opens a new window.",
+    },
+  });
+});
+
 proposals.get("/catalogue", requirePermission("proposals.read"), async (_req, res) => {
   const { rows } = await pool.query(`${studySelect} WHERE t.active ORDER BY d.code, w.code NULLS FIRST, t.code`);
   const departments = [];
@@ -172,6 +200,14 @@ proposals.post("/proposals", requirePermission("proposals.write"), async (req, r
   if (!study) throw httpError(400, "invalid_study");
   const checked = validateProposal(study, req.body || {});
   if (checked.error) throw httpError(400, checked.error);
+  if (checked.value.category === "scheduled" && checked.value.intake === "awp") {
+    const open = await pool.query(
+      `SELECT id FROM ipeot.awp_cycles
+       WHERE status = 'open' AND window_open <= now() AND window_close >= now()
+       ORDER BY id DESC LIMIT 1`,
+    );
+    if (!open.rows[0]) throw httpError(409, "awp_window_closed");
+  }
   const files = decodeFiles(req.body?.attachments);
   if (files.error) throw httpError(400, files.error);
   const created = await insertProposal(req.session.user.id, study, { ...checked.value, files: files.files });

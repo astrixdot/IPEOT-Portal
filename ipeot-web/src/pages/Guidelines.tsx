@@ -30,13 +30,13 @@ export function StudyGuidelines({ category, proposalId }: { category: string; pr
   return (
     <section>
       <h2 className="text-lg font-semibold">General guidelines</h2>
-      <p className="mt-1 max-w-3xl text-sm text-slate-600">
+      <p className="mt-1 max-w-3xl text-sm text-ink-2">
         Done in is filled after that stage acts, counted from the moment the previous stage handed the proposal over. Less than a day is 0 days. Green means the action was inside Max days allowed. The stage holding the proposal stays blank until that person acts, and turns red only if the allowance runs out first.
       </p>
       {query.isError ? <Banner>{errorText(query.error)}</Banner> : null}
-      <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white">
+      <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-surface">
         <table className="min-w-full text-left text-sm">
-          <thead className="bg-slate-50 text-slate-500">
+          <thead className="bg-surface-2 text-ink-3">
             <tr>
               {["Stage", "Max days allowed", "Done in", "Within time"].map((column) => (
                 <th key={column} className="px-3 py-2 font-medium">{column}</th>
@@ -45,8 +45,8 @@ export function StudyGuidelines({ category, proposalId }: { category: string; pr
           </thead>
           <tbody>
             {stages.map((stage) => (
-              <tr key={stage.stageCode} className="border-t border-slate-100">
-                <td className="px-3 py-2"><span className="mr-3 text-slate-400">{stage.stageOrder}</span>{stage.stageName}</td>
+              <tr key={stage.stageCode} className="border-t border-line">
+                <td className="px-3 py-2"><span className="mr-3 text-ink-3">{stage.stageOrder}</span>{stage.stageName}</td>
                 <td className="px-3 py-2">{dayLabel(stage.targetDays)}</td>
                 <td className="px-3 py-2">{dayLabel(stage.doneInDays)}</td>
                 <td className="px-3 py-2"><TimeLight onTime={stage.onTime} /></td>
@@ -60,7 +60,7 @@ export function StudyGuidelines({ category, proposalId }: { category: string; pr
 }
 
 function TimeLight({ onTime }: { onTime: boolean | null }) {
-  if (onTime == null) return <span className="text-slate-300">—</span>;
+  if (onTime == null) return <span className="text-ink-3">—</span>;
   const onTimeNow = onTime;
   return (
     <span

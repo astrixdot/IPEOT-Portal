@@ -275,13 +275,86 @@ admin.get("/admin/matrix", requirePermission("admin.matrix.read"), async (_req, 
   const { rows } = await pool.query(
     `SELECT m.id, m.project_category AS "projectCategory", m.applies_to AS "appliesTo",
             m.stage_code AS "stageCode", m.stage_name AS "stageName", m.stage_order AS "stageOrder",
-            m.assignee_role_code AS "assigneeRoleCode", d.code AS "departmentCode"
+            m.assignee_role_code AS "assigneeRoleCode", m.active, d.code AS "departmentCode",
+            s.target_days AS "targetDays", s.id AS "slaId"
      FROM ipeot.approval_matrix m
      LEFT JOIN ipeot.departments d ON d.id = m.department_id
+     LEFT JOIN ipeot.sla_rules s ON s.stage_code = m.stage_code AND s.active
+       AND (s.project_category IS NULL OR s.project_category = m.project_category)
      WHERE m.active
      ORDER BY m.applies_to, m.project_category, m.stage_order`,
   );
   res.json({ data: rows });
+});
+
+admin.post("/admin/matrix", requirePermission("admin.matrix.write"), async (req, res) => {
+  const projectCategory = req.body?.projectCategory;
+  const appliesTo = req.body?.appliesTo === "report" ? "report" : "proposal";
+  const stageCode = cleanCode(req.body?.stageCode);
+  const stageName = cleanName(req.body?.stageName);
+  const stageOrder = Number(req.body?.stageOrder);
+  const assigneeRoleCode = cleanCode(req.body?.assigneeRoleCode);
+  const targetDays = Number(req.body?.targetDays || 5);
+  if (!["scheduled", "unscheduled", "short_term"].includes(projectCategory)) throw httpError(400, "invalid_category");
+  if (!Number.isInteger(stageOrder) || stageOrder < 1) throw httpError(400, "invalid_stage_order");
+  if (!Number.isInteger(targetDays) || targetDays < 1) throw httpError(400, "invalid_target_days");
+
+  const { rows } = await pool.query(
+    `INSERT INTO ipeot.approval_matrix
+       (project_category, stage_code, stage_name, stage_order, assignee_role_code, applies_to)
+     VALUES ($1::ipeot.project_category, $2, $3, $4, $5, $6)
+     RETURNING id, project_category AS "projectCategory", applies_to AS "appliesTo",
+               stage_code AS "stageCode", stage_name AS "stageName", stage_order AS "stageOrder",
+               assignee_role_code AS "assigneeRoleCode", active`,
+    [projectCategory, stageCode, stageName, stageOrder, assigneeRoleCode, appliesTo],
+  );
+  await pool.query(
+    `INSERT INTO ipeot.sla_rules (stage_code, project_category, target_days)
+     VALUES ($1, $2::ipeot.project_category, $3)
+     ON CONFLICT ON CONSTRAINT sla_rules_uniq DO UPDATE SET target_days = EXCLUDED.target_days, active = true`,
+    [stageCode, projectCategory, targetDays],
+  );
+  await recordAudit({ entity: "approval_matrix", entityId: rows[0].id, action: "create", actorId: req.session.user.id, payload: { ...rows[0], targetDays } });
+  res.status(201).json({ data: { ...rows[0], targetDays } });
+});
+
+admin.patch("/admin/matrix/:id", requirePermission("admin.matrix.write"), async (req, res) => {
+  const id = idParam(req.params.id);
+  const stageName = req.body?.stageName == null ? null : cleanName(req.body.stageName);
+  const stageOrder = req.body?.stageOrder == null ? null : Number(req.body.stageOrder);
+  const assigneeRoleCode = req.body?.assigneeRoleCode == null ? null : cleanCode(req.body.assigneeRoleCode);
+  const active = typeof req.body?.active === "boolean" ? req.body.active : null;
+  const targetDays = req.body?.targetDays == null ? null : Number(req.body.targetDays);
+  if (stageOrder != null && (!Number.isInteger(stageOrder) || stageOrder < 1)) throw httpError(400, "invalid_stage_order");
+  if (targetDays != null && (!Number.isInteger(targetDays) || targetDays < 1)) throw httpError(400, "invalid_target_days");
+  if (stageName == null && stageOrder == null && assigneeRoleCode == null && active == null && targetDays == null) {
+    throw httpError(400, "no_changes");
+  }
+
+  const { rows } = await pool.query(
+    `UPDATE ipeot.approval_matrix
+     SET stage_name = COALESCE($2, stage_name),
+         stage_order = COALESCE($3, stage_order),
+         assignee_role_code = COALESCE($4, assignee_role_code),
+         active = COALESCE($5, active),
+         updated_at = now()
+     WHERE id = $1
+     RETURNING id, project_category AS "projectCategory", applies_to AS "appliesTo",
+               stage_code AS "stageCode", stage_name AS "stageName", stage_order AS "stageOrder",
+               assignee_role_code AS "assigneeRoleCode", active`,
+    [id, stageName, stageOrder, assigneeRoleCode, active],
+  );
+  if (!rows[0]) throw httpError(404, "not_found");
+  if (targetDays != null) {
+    await pool.query(
+      `INSERT INTO ipeot.sla_rules (stage_code, project_category, target_days)
+       VALUES ($1, $2::ipeot.project_category, $3)
+       ON CONFLICT ON CONSTRAINT sla_rules_uniq DO UPDATE SET target_days = EXCLUDED.target_days, active = true`,
+      [rows[0].stageCode, rows[0].projectCategory, targetDays],
+    );
+  }
+  await recordAudit({ entity: "approval_matrix", entityId: id, action: "update", actorId: req.session.user.id, payload: { ...rows[0], targetDays } });
+  res.json({ data: { ...rows[0], targetDays } });
 });
 
 admin.get("/admin/audit", requirePermission("admin.audit.read"), async (req, res) => {

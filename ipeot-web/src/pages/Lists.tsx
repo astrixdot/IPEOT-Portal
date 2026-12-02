@@ -41,35 +41,41 @@ export function InboxPage() {
     queryKey: ["tasks"],
     queryFn: () => api<{ data: InboxTask[] }>("/api/crud/v1/tasks/mine"),
   });
+  const rows = [...(query.data?.data || [])].sort((a, b) => {
+    const aDue = a.dueAt ? new Date(a.dueAt).getTime() : Number.POSITIVE_INFINITY;
+    const bDue = b.dueAt ? new Date(b.dueAt).getTime() : Number.POSITIVE_INFINITY;
+    return aDue - bDue;
+  });
   return (
-    <div>
-      <PageHeader title="Inbox" detail="Open a study to take the next step. A consolidated AWP is handled on the annual work programme page." />
+    <div className="space-y-6">
+      <PageHeader title="Approvals" detail={`${rows.length} item${rows.length === 1 ? "" : "s"} in your queue, most overdue first. Open a study to decide, or handle AWP package steps on Annual programme.`} />
       {query.isError ? <Banner>{errorText(query.error)}</Banner> : null}
-      {query.data && query.data.data.length === 0 ? <Empty>No pending tasks.</Empty> : null}
-      {query.data && query.data.data.length > 0 ? (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-          <table className="min-w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500">
-              <tr>{["Proposal", "Stage", "Due"].map((column) => <th key={column} className="px-3 py-2 font-medium">{column}</th>)}</tr>
-            </thead>
-            <tbody>
-              {query.data.data.map((row) => (
-                <tr key={row.id} className="border-t border-slate-100">
-                  <td className="px-3 py-2">
-                    {row.kind === "package" ? (
-                      <Link className="font-medium text-ink hover:text-accent" to="/awp">{row.projectTitle}</Link>
-                    ) : row.proposalId ? (
-                      <Link className="font-medium text-ink hover:text-accent" to={`/proposals/${row.proposalId}`}>{row.proposalNumber} · {row.projectTitle}</Link>
-                    ) : row.projectTitle}
-                  </td>
-                  <td className="px-3 py-2">{row.stageName || row.stageCode}</td>
-                  <td className="px-3 py-2">{formatWhen(row.dueAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
+      {query.data && rows.length === 0 ? <Empty>You're all caught up. No pending approvals.</Empty> : null}
+      <div className="space-y-3">
+        {rows.map((row) => {
+          const overdue = Boolean(row.dueAt && new Date(row.dueAt).getTime() < Date.now());
+          const overdueDays = overdue && row.dueAt ? Math.max(1, Math.ceil((Date.now() - new Date(row.dueAt).getTime()) / 86400000)) : 0;
+          const to = row.kind === "package" ? "/awp" : row.proposalId ? `/proposals/${row.proposalId}` : "/awp";
+          return (
+            <article key={`${row.kind || "task"}-${row.id}`} className="rounded-card border border-line bg-surface p-4 shadow-card sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {row.proposalNumber ? <span className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-ink-2">{row.proposalNumber}</span> : null}
+                    <span className="rounded-full bg-cyan-soft px-2 py-0.5 font-semibold text-cyan-ink">{row.stageName || statusLabel(row.stageCode)}</span>
+                    {overdue ? <span className="rounded-full bg-red-soft px-2 py-0.5 font-semibold text-red-ink">{overdueDays} d overdue</span> : <span className="rounded-full bg-green-soft px-2 py-0.5 font-semibold text-green-ink">Within target</span>}
+                  </div>
+                  <h2 className="mt-2 font-display text-base font-semibold text-ink">{row.projectTitle}</h2>
+                  <p className="mt-1 text-xs text-ink-3">Due {formatWhen(row.dueAt)}</p>
+                </div>
+                <Link className={`${btn} h-11 px-4`} to={to}>
+                  {row.kind === "package" ? "Open AWP" : "Review"}
+                </Link>
+              </div>
+            </article>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -122,22 +128,22 @@ function DepartmentPlan({ cycle }: { cycle: Cycle }) {
   }
   const heading = cycle.status === "closed" ? "Department plan" : "Filed in this window";
   return (
-    <div className="border-t border-slate-100 px-4 py-3">
-      <h3 className="text-sm font-semibold text-slate-800">{heading}</h3>
+    <div className="border-t border-line px-4 py-3">
+      <h3 className="text-sm font-semibold text-ink-3">{heading}</h3>
       {cycle.proposals.length === 0 ? (
-        <p className="mt-2 text-sm text-slate-500">
+        <p className="mt-2 text-sm text-ink-3">
           {cycle.status === "closed" ? "No scheduled studies were filed in this window." : "No scheduled studies have been filed yet."}
         </p>
       ) : (
         <div className="mt-3 space-y-3">
           {[...groups.entries()].map(([code, group]) => (
             <div key={code}>
-              <p className="text-xs font-semibold tracking-wide text-slate-500">{code} · {group.name}</p>
+              <p className="text-xs font-semibold tracking-wide text-ink-3">{code} · {group.name}</p>
               <ul className="mt-1 space-y-1">
                 {group.rows.map((row) => (
                   <li key={row.proposalId} className="text-sm">
-                    <Link className="font-medium text-ink hover:text-accent" to={`/proposals/${row.proposalId}`}>{row.proposalNumber}</Link>
-                    <span className="text-slate-700"> · {row.title} · {statusLabel(row.status)}{row.finalQuarter ? ` · ${row.finalQuarter}` : ""}{row.scheduleDecision === "unscheduled" ? " · no timeline" : ""}</span>
+                    <Link className="font-medium text-ink hover:text-teal-ink" to={`/proposals/${row.proposalId}`}>{row.proposalNumber}</Link>
+                    <span className="text-ink-2"> · {row.title} · {statusLabel(row.status)}{row.finalQuarter ? ` · ${row.finalQuarter}` : ""}{row.scheduleDecision === "unscheduled" ? " · no timeline" : ""}</span>
                   </li>
                 ))}
               </ul>
@@ -218,7 +224,7 @@ export function AwpPage() {
       {query.isError ? <Banner>{errorText(query.error)}</Banner> : null}
       {message ? <Banner>{message}</Banner> : null}
       {writable ? (
-        <form className="mb-6 grid gap-3 rounded-lg border border-slate-200 bg-white p-4 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); openCycle.mutate(); }}>
+        <form className="mb-6 grid gap-3 rounded-lg border border-line bg-surface p-4 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); openCycle.mutate(); }}>
           <label className="block text-sm">Year
             <input className={`${field} mt-1`} inputMode="numeric" value={year} onChange={(event) => setYear(event.target.value)} required />
           </label>
@@ -245,11 +251,11 @@ export function AwpPage() {
       {query.data && query.data.data.length > 0 ? (
         <div className="space-y-4">
           {query.data.data.map((row) => (
-            <section key={row.id} className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+            <section key={row.id} className="overflow-hidden rounded-lg border border-line bg-surface">
               <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
                 <div>
-                  <h2 className="font-semibold text-slate-900">{row.title}</h2>
-                  <p className="mt-1 text-sm text-slate-600">
+                  <h2 className="font-semibold text-ink">{row.title}</h2>
+                  <p className="mt-1 text-sm text-ink-2">
                     {row.year} · {statusLabel(row.status)} · {formatWhen(row.windowOpen)} to {formatWhen(row.windowClose)}
                     {row.packageStatus ? ` · ${statusLabel(row.packageStatus)}` : ""}
                     {row.invitationSentAt ? " · invitation sent" : ""}
@@ -303,7 +309,7 @@ function PackageStep({
   const path = `/api/crud/v1/awp/package-tasks/${task.id}/complete`;
   return (
     <form
-      className="space-y-3 border-t border-slate-100 px-4 py-3"
+      className="space-y-3 border-t border-line px-4 py-3"
       onSubmit={(event) => {
         event.preventDefault();
         onDone(path, {
@@ -388,7 +394,7 @@ function MastersPanel() {
     onError: (err) => setMessage(errorText(err)),
   });
   return (
-    <section className="mb-6 space-y-4 rounded-lg border border-slate-200 bg-white p-4">
+    <section className="mb-6 space-y-4 rounded-lg border border-line bg-surface p-4">
       <h2 className="font-semibold">Masters and routing</h2>
       {message ? <Banner>{message}</Banner> : null}
       <form className="grid gap-3 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); save.mutate({ path: "/api/crud/v1/awp/stakeholders", body: { kind, code, name, coordinatorUserId: coordinatorUserId ? Number(coordinatorUserId) : null } }); }}>
@@ -416,7 +422,7 @@ function MastersPanel() {
           <button className={btn} type="submit" disabled={save.isPending}>Add stakeholder</button>
         </div>
       </form>
-      <ul className="space-y-1 text-sm text-slate-700">
+      <ul className="space-y-1 text-sm text-ink-2">
         {(stakeholders.data?.data || []).map((row) => (
           <li key={row.id}>{statusLabel(row.kind)} · {row.code} · {row.name}{row.coordinatorName ? ` · ${row.coordinatorName}` : ""}</li>
         ))}
@@ -441,7 +447,7 @@ function MastersPanel() {
           <button className={btnGhost} type="submit" disabled={save.isPending}>Add routing rule</button>
         </div>
       </form>
-      <ul className="space-y-1 text-sm text-slate-700">
+      <ul className="space-y-1 text-sm text-ink-2">
         {(routing.data?.data || []).map((row) => (
           <li key={row.id}>{row.typeCode} · {row.departmentCode}{row.tag ? ` · ${row.tag}` : ""}</li>
         ))}
@@ -473,17 +479,17 @@ function ListPage({
     <div>
       <PageHeader title={title} detail={detail} />
       {query.isError ? <Banner>{errorText(query.error)}</Banner> : null}
-      {query.isLoading ? <p className="text-sm text-slate-500">Loading…</p> : null}
+      {query.isLoading ? <p className="text-sm text-ink-3">Loading…</p> : null}
       {query.data && query.data.data.length === 0 ? <Empty>{empty}</Empty> : null}
       {query.data && query.data.data.length > 0 ? (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-lg border border-line bg-surface">
           <table className="min-w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500">
+            <thead className="bg-surface-2 text-ink-3">
               <tr>{columns.map((column) => <th key={column} className="px-3 py-2 font-medium">{column}</th>)}</tr>
             </thead>
             <tbody>
               {query.data.data.map((row, index) => (
-                <tr key={String(row.id ?? index)} className="border-t border-slate-100">
+                <tr key={String(row.id ?? index)} className="border-t border-line">
                   {render(row).map((cell, cellIndex) => <td key={cellIndex} className="px-3 py-2">{cell}</td>)}
                 </tr>
               ))}

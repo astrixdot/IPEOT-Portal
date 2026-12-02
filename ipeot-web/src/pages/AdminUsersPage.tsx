@@ -75,34 +75,34 @@ export function AdminUsersPage() {
       {users.isError ? <Banner>{errorText(users.error)}</Banner> : null}
       {message ? <Banner>{message}</Banner> : null}
       <div className="grid gap-4 lg:grid-cols-[16rem_1fr]">
-        <ul className="rounded-lg border border-slate-200 bg-white">
+        <ul className="rounded-lg border border-line bg-surface">
           {users.data?.data.map((user) => (
             <li key={user.id}>
               <button
                 type="button"
-                className={`w-full px-3 py-2 text-left text-sm ${(selected?.id === user.id) ? "bg-accent-soft text-ink" : "hover:bg-canvas"}`}
+                className={`w-full px-3 py-2 text-left text-sm ${(selected?.id === user.id) ? "bg-teal-soft text-ink" : "hover:bg-bg"}`}
                 onClick={() => setSelectedId(user.id)}
               >
                 <span className="block font-medium">{user.name}</span>
-                <span className="text-slate-500">{user.cpf}</span>
+                <span className="text-ink-3">{user.cpf}</span>
               </button>
             </li>
           ))}
         </ul>
         {selected ? (
-          <section className="rounded-lg border border-slate-200 bg-white p-4">
+          <section className="rounded-lg border border-line bg-surface p-4">
             <h2 className="text-lg font-semibold">{selected.name}</h2>
-            <p className="text-sm text-slate-600">{selected.email || "No email"} · {selected.departmentName || "No department"}</p>
+            <p className="text-sm text-ink-2">{selected.email || "No email"} · {selected.departmentName || "No department"}</p>
             <ul className="mt-4 space-y-2">
               {selected.assignments.map((assignment) => (
-                <li key={assignment.id} className="flex items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2 text-sm">
+                <li key={assignment.id} className="flex items-center justify-between gap-3 rounded-md bg-surface-2 px-3 py-2 text-sm">
                   <span>{assignment.roleName} · {assignment.scope.replaceAll("_", " ")}</span>
                   {writable ? (
                     <button type="button" className={btnGhost} onClick={() => revoke.mutate(assignment.id)} disabled={revoke.isPending}>Remove</button>
                   ) : null}
                 </li>
               ))}
-              {selected.assignments.length === 0 ? <li className="text-sm text-slate-500">No active roles.</li> : null}
+              {selected.assignments.length === 0 ? <li className="text-sm text-ink-3">No active roles.</li> : null}
             </ul>
             {writable ? (
               <form className="mt-4 grid gap-3 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); assign.mutate(); }}>

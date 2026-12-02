@@ -1,0 +1,585 @@
+import { Router } from "express";
+import { pool } from "../db.js";
+import { sendError } from "../http.js";
+
+const router = Router();
+
+function requirePerm(permission) {
+  return (req, res, next) => {
+    const perms = req.session?.user?.permissions || [];
+    const roles = req.session?.user?.roles || [];
+    if (roles.some((r) => ["SYS_ADMIN", "PCC_AWP_CELL"].includes(r.code)) || perms.includes(permission) || perms.includes("SYS_ADMIN")) {
+      return next();
+    }
+    return res.status(403).json({ error: "forbidden", permission });
+  };
+}
+
+function instituteId(user) {
+  return user?.instituteId || null;
+}
+
+async function withTenant(client, user, fn) {
+  const iid = instituteId(user);
+  if (iid) await client.query(`SELECT set_config('app.institute_id', $1, true)`, [String(iid)]);
+  if (user?.id) await client.query(`SELECT set_config('app.user_id', $1, true)`, [String(user.id)]);
+  return fn(client);
+}
+
+router.get("/pcc/dashboard", requirePerm("PCC_DASHBOARD"), async (req, res) => {
+  const user = req.session.user;
+  const client = await pool.connect();
+  try {
+    const data = await withTenant(client, user, async (c) => {
+      const iid = instituteId(user);
+      const cycle = await c.query(
+        `SELECT c.*, GREATEST(0, CEIL(EXTRACT(EPOCH FROM (c.submission_close_at - now())) / 86400.0))::int AS days_left,
+                (SELECT count(*) FROM pragati.awp_cycle_work_centre w WHERE w.cycle_id = c.cycle_id) AS invited,
+                (SELECT count(DISTINCT p.work_centre_id) FROM pragati.proposal p WHERE p.cycle_id = c.cycle_id AND p.status <> 'DRAFT') AS submitted_wcs
+         FROM pragati.awp_cycle c
+         WHERE c.institute_id = $1 AND c.status = 'OPEN'
+         ORDER BY c.submission_close_at DESC LIMIT 1`,
+        [iid],
+      );
+      const counts = await c.query(
+        `SELECT
+           count(*) FILTER (WHERE p.status = 'SUBMITTED' OR wi.status = 'RUNNING')::int AS received,
+           count(*) FILTER (WHERE fc.category_code = 'SCHEDULED')::int AS awp,
+           count(*) FILTER (WHERE fc.category_code = 'UNSCHEDULED')::int AS unscheduled,
+           count(*) FILTER (WHERE fc.category_code = 'SHORT_TERM')::int AS short_term,
+           count(*) FILTER (WHERE ws.stage_code = 'PCC_ROUTE' AND wt.status = 'PENDING')::int AS inbox
+         FROM pragati.proposal p
+         LEFT JOIN master.project_category fc ON fc.category_id = p.category_id
+         LEFT JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+         LEFT JOIN wf.workflow_stage ws ON ws.stage_id = wi.current_stage_id
+         LEFT JOIN wf.workflow_task wt ON wt.instance_id = wi.instance_id AND wt.status = 'PENDING'
+         WHERE p.institute_id = $1 AND p.status <> 'DRAFT'`,
+        [iid],
+      );
+      const byDept = await c.query(
+        `SELECT d.department_code, d.department_name, count(*)::int AS n
+         FROM pragati.proposal p
+         JOIN master.department d ON d.department_id = p.department_id
+         WHERE p.institute_id = $1 AND p.status <> 'DRAFT'
+         GROUP BY d.department_id, d.department_code, d.department_name
+         ORDER BY n DESC`,
+        [iid],
+      );
+      const actionsToday = await c.query(
+        `SELECT count(*)::int AS n FROM wf.workflow_event_log e
+         WHERE e.institute_id = $1 AND e.performed_at::date = CURRENT_DATE`,
+        [iid],
+      );
+      const actionsTotal = await c.query(
+        `SELECT count(*)::int AS n FROM wf.workflow_event_log e WHERE e.institute_id = $1`,
+        [iid],
+      );
+      return {
+        cycle: cycle.rows[0] || null,
+        counts: { ...counts.rows[0], actionsToday: actionsToday.rows[0]?.n || 0, actionsTotal: actionsTotal.rows[0]?.n || 0 },
+        byDepartment: byDept.rows,
+      };
+    });
+    res.json(data);
+  } catch (err) {
+    sendError(res, err);
+  } finally {
+    client.release();
+  }
+});
+
+router.get("/pcc/inbox", requirePerm("PCC_PROJECT_CENTER"), async (req, res) => {
+  const user = req.session.user;
+  const tab = String(req.query.tab || "inbox");
+  const client = await pool.connect();
+  try {
+    const iid = instituteId(user);
+    let filter = `p.institute_id = $1 AND p.status <> 'DRAFT'`;
+    if (tab === "inbox") filter += ` AND ws.stage_code = 'PCC_ROUTE' AND COALESCE(wt.status,'PENDING') = 'PENDING'`;
+    else if (tab === "forwarded") filter += ` AND ws.stage_code IN ('HOD_ENDORSE','IC_REVIEW','AUTHORISATION')`;
+    else if (tab === "returned") filter += ` AND p.status = 'RETURNED'`;
+
+    const { rows } = await client.query(
+      `SELECT DISTINCT ON (p.proposal_id)
+         p.proposal_id, p.proposal_no, p.status, p.first_submitted_at, p.department_id,
+         pv.title, pv.background_reasons, pv.custom_data,
+         w.work_centre_name, w.work_centre_code,
+         d.department_name, d.department_code, pt.type_name,
+         oc.category_name AS original_category, fc.category_name AS final_category,
+         ws.stage_code, ws.wc_display_label, u.full_name AS submitter_name
+       FROM pragati.proposal p
+       LEFT JOIN pragati.proposal_version pv ON pv.version_id = p.current_version_id
+       LEFT JOIN master.work_centre w ON w.work_centre_id = p.work_centre_id
+       LEFT JOIN master.department d ON d.department_id = p.department_id
+       LEFT JOIN master.project_type pt ON pt.project_type_id = p.project_type_id
+       LEFT JOIN master.project_category oc ON oc.category_id = p.original_category_id
+       LEFT JOIN master.project_category fc ON fc.category_id = p.category_id
+       LEFT JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+       LEFT JOIN wf.workflow_stage ws ON ws.stage_id = wi.current_stage_id
+       LEFT JOIN wf.workflow_task wt ON wt.instance_id = wi.instance_id AND wt.status = 'PENDING'
+       LEFT JOIN core.user_account u ON u.user_id = p.submitted_by
+       WHERE ${filter}
+       ORDER BY p.proposal_id, p.first_submitted_at DESC NULLS LAST
+       LIMIT 200`,
+      [iid],
+    );
+    const depts = await client.query(
+      `SELECT department_id, department_code, department_name FROM master.department
+       WHERE institute_id = $1 AND is_active AND department_kind = 'TECHNICAL' ORDER BY department_code`,
+      [iid],
+    );
+    res.json({ items: rows, departments: depts.rows });
+  } catch (err) {
+    sendError(res, err);
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/pcc/inbox/:id/forward", requirePerm("PCC_PROJECT_CENTER"), async (req, res) => {
+  const user = req.session.user;
+  const { departmentId, secondaryDepartmentIds, remarks } = req.body || {};
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await withTenant(client, user, async (c) => {
+      const iid = instituteId(user);
+      const prop = await c.query(
+        `SELECT p.*, wi.instance_id, wi.current_stage_id, wi.workflow_id
+         FROM pragati.proposal p
+         JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+         WHERE p.proposal_id = $1 AND p.institute_id = $2 FOR UPDATE OF p, wi`,
+        [req.params.id, iid],
+      );
+      if (!prop.rows[0]) throw Object.assign(new Error("not_found"), { status: 404, code: "not_found" });
+
+      const next = await c.query(
+        `SELECT stage_id, approver_role_id FROM wf.workflow_stage
+         WHERE workflow_id = $1 AND stage_code = 'HOD_ENDORSE' LIMIT 1`,
+        [prop.rows[0].workflow_id],
+      );
+      if (!next.rows[0]) throw Object.assign(new Error("stage_missing"), { status: 400 });
+
+      if (departmentId) {
+        await c.query(`UPDATE pragati.proposal SET department_id = $1, updated_at = now(), updated_by = $2 WHERE proposal_id = $3`, [
+          departmentId,
+          user.id,
+          req.params.id,
+        ]);
+      }
+      if (secondaryDepartmentIds?.length) {
+        await c.query(
+          `UPDATE pragati.proposal_version SET custom_data = COALESCE(custom_data,'{}'::jsonb) || $1::jsonb
+           WHERE version_id = $2`,
+          [JSON.stringify({ secondaryDepartmentIds }), prop.rows[0].current_version_id],
+        );
+      }
+
+      await c.query(
+        `UPDATE wf.workflow_task SET status = 'COMPLETED', action_code = 'FORWARD_HOD', remarks = $2, acted_by = $3, completed_at = now()
+         WHERE instance_id = $1 AND status = 'PENDING'`,
+        [prop.rows[0].instance_id, remarks || null, user.id],
+      );
+      await c.query(`UPDATE wf.workflow_instance SET current_stage_id = $1 WHERE instance_id = $2`, [
+        next.rows[0].stage_id,
+        prop.rows[0].instance_id,
+      ]);
+      await c.query(
+        `INSERT INTO wf.workflow_task (institute_id, instance_id, stage_id, assigned_role_id, status)
+         VALUES ($1,$2,$3,$4,'PENDING')`,
+        [iid, prop.rows[0].instance_id, next.rows[0].stage_id, next.rows[0].approver_role_id],
+      );
+      await c.query(
+        `INSERT INTO wf.workflow_event_log (institute_id, instance_id, from_stage_id, to_stage_id, action_code, performed_by, remarks)
+         VALUES ($1,$2,$3,$4,'FORWARD_HOD',$5,$6)`,
+        [iid, prop.rows[0].instance_id, prop.rows[0].current_stage_id, next.rows[0].stage_id, user.id, remarks || "Forwarded to HOD"],
+      );
+      await c.query(`UPDATE pragati.proposal SET status = 'IN_REVIEW', updated_at = now() WHERE proposal_id = $1`, [req.params.id]);
+      return { ok: true };
+    });
+    await client.query("COMMIT");
+    res.json(result);
+  } catch (err) {
+    await client.query("ROLLBACK");
+    sendError(res, err);
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/pcc/inbox/:id/return", requirePerm("PCC_PROJECT_CENTER"), async (req, res) => {
+  const user = req.session.user;
+  const remarks = String(req.body?.remarks || "").trim();
+  if (!remarks) return res.status(400).json({ error: "remarks_required" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await withTenant(client, user, async (c) => {
+      const iid = instituteId(user);
+      const prop = await c.query(
+        `SELECT p.*, wi.instance_id, wi.current_stage_id
+         FROM pragati.proposal p
+         JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+         WHERE p.proposal_id = $1 AND p.institute_id = $2 FOR UPDATE OF p, wi`,
+        [req.params.id, iid],
+      );
+      if (!prop.rows[0]) throw Object.assign(new Error("not_found"), { status: 404, code: "not_found" });
+      await c.query(
+        `UPDATE wf.workflow_task SET status = 'COMPLETED', action_code = 'RETURN', remarks = $2, acted_by = $3, completed_at = now()
+         WHERE instance_id = $1 AND status = 'PENDING'`,
+        [prop.rows[0].instance_id, remarks, user.id],
+      );
+      await c.query(
+        `INSERT INTO wf.workflow_event_log (institute_id, instance_id, from_stage_id, action_code, performed_by, remarks)
+         VALUES ($1,$2,$3,'RETURN',$4,$5)`,
+        [iid, prop.rows[0].instance_id, prop.rows[0].current_stage_id, user.id, remarks],
+      );
+      await c.query(`UPDATE pragati.proposal SET status = 'RETURNED', updated_at = now() WHERE proposal_id = $1`, [req.params.id]);
+      if (prop.rows[0].wc_coordinator_user_id) {
+        await c.query(
+          `INSERT INTO notif.notification (institute_id, user_id, event_code, channel, subject, body, entity_type, entity_id, status, notification_type)
+           VALUES ($1,$2,'RETURNED','IN_APP','Proposal returned',$3,'PROPOSAL',$4,'UNREAD','Review')`,
+          [iid, prop.rows[0].wc_coordinator_user_id, remarks, req.params.id],
+        );
+      }
+    });
+    await client.query("COMMIT");
+    res.json({ ok: true });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    sendError(res, err);
+  } finally {
+    client.release();
+  }
+});
+
+router.get("/pcc/actions", requirePerm("PCC_ACTIONS_READ"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const { rows } = await pool.query(
+    `SELECT e.event_id, e.action_code, e.performed_at, e.remarks,
+            u.full_name AS performed_by_name,
+            p.proposal_no, pv.title, w.work_centre_name,
+            fs.stage_name AS from_stage, ts.stage_name AS to_stage
+     FROM wf.workflow_event_log e
+     LEFT JOIN core.user_account u ON u.user_id = e.performed_by
+     LEFT JOIN wf.workflow_instance wi ON wi.instance_id = e.instance_id
+     LEFT JOIN pragati.proposal p ON p.proposal_id = wi.entity_id AND wi.entity_type = 'PROPOSAL'
+     LEFT JOIN pragati.proposal_version pv ON pv.version_id = p.current_version_id
+     LEFT JOIN master.work_centre w ON w.work_centre_id = p.work_centre_id
+     LEFT JOIN wf.workflow_stage fs ON fs.stage_id = e.from_stage_id
+     LEFT JOIN wf.workflow_stage ts ON ts.stage_id = e.to_stage_id
+     WHERE e.institute_id = $1
+     ORDER BY e.performed_at DESC
+     LIMIT 200`,
+    [iid],
+  );
+  res.json({ items: rows });
+});
+
+router.get("/pcc/cycles", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const cycles = await pool.query(
+    `SELECT c.*,
+            GREATEST(0, CEIL(EXTRACT(EPOCH FROM (c.submission_close_at - now())) / 86400.0))::int AS days_left,
+            (SELECT count(*) FROM pragati.awp_cycle_work_centre w WHERE w.cycle_id = c.cycle_id) AS invited,
+            (SELECT count(*) FROM pragati.proposal p WHERE p.cycle_id = c.cycle_id AND p.status <> 'DRAFT') AS proposals,
+            (SELECT count(*) FROM pragati.proposal p WHERE p.cycle_id = c.cycle_id AND p.status = 'DRAFT') AS drafts
+     FROM pragati.awp_cycle c
+     WHERE c.institute_id = $1
+     ORDER BY c.created_at DESC`,
+    [iid],
+  );
+  const openId = cycles.rows.find((c) => c.status === "OPEN")?.cycle_id;
+  let workCentres = [];
+  if (openId) {
+    const wc = await pool.query(
+      `SELECT w.work_centre_id, w.work_centre_code, w.work_centre_name, w.work_centre_type,
+              u.full_name AS coordinator_name, u.cpf_no AS coordinator_cpf,
+              cwc.link_shared_at, cwc.acknowledged_at, cwc.nil_return,
+              (SELECT count(*) FROM pragati.proposal p WHERE p.cycle_id = $1 AND p.work_centre_id = w.work_centre_id AND p.status <> 'DRAFT') AS submitted,
+              (SELECT count(*) FROM pragati.proposal p WHERE p.cycle_id = $1 AND p.work_centre_id = w.work_centre_id AND p.status = 'DRAFT') AS drafts,
+              (SELECT max(p.last_submitted_at) FROM pragati.proposal p WHERE p.cycle_id = $1 AND p.work_centre_id = w.work_centre_id) AS last_activity
+       FROM pragati.awp_cycle_work_centre cwc
+       JOIN master.work_centre w ON w.work_centre_id = cwc.work_centre_id
+       LEFT JOIN core.user_account u ON u.user_id = cwc.coordinator_user_id
+       WHERE cwc.cycle_id = $1
+       ORDER BY w.work_centre_name`,
+      [openId],
+    );
+    workCentres = wc.rows;
+  }
+  res.json({ cycles: cycles.rows, workCentres });
+});
+
+router.post("/pcc/cycles", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => {
+  const user = req.session.user;
+  const { title, cycleCode, openAt, closeAt, fyLabel } = req.body || {};
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const iid = instituteId(user);
+    let fy = await client.query(`SELECT fy_id FROM master.financial_year WHERE fy_label = $1`, [fyLabel || "2027-28"]);
+    if (!fy.rows[0]) {
+      fy = await client.query(
+        `INSERT INTO master.financial_year (fy_label, start_date, end_date) VALUES ($1,'2027-04-01','2028-03-31') RETURNING fy_id`,
+        [fyLabel || "2027-28"],
+      );
+    }
+    const c = await client.query(
+      `INSERT INTO pragati.awp_cycle (
+         institute_id, cycle_code, fy_id, title, status, submission_open_at, submission_close_at, opened_by, opened_at, created_by
+       ) VALUES ($1,$2,$3,$4,'OPEN',$5::timestamptz,$6::timestamptz,$7,now(),$7)
+       RETURNING cycle_id`,
+      [iid, cycleCode || `AWP-${fyLabel || "2027-28"}`, fy.rows[0].fy_id, title || "IPEOT AWP", openAt, closeAt, user.id],
+    );
+    await client.query(
+      `INSERT INTO pragati.awp_cycle_window (institute_id, cycle_id, window_type, starts_at, ends_at, created_by)
+       VALUES ($1,$2,'SUBMISSION',$3::timestamptz,$4::timestamptz,$5)`,
+      [iid, c.rows[0].cycle_id, openAt, closeAt, user.id],
+    );
+    // invite all work centres that have a WC coordinator
+    await client.query(
+      `INSERT INTO pragati.awp_cycle_work_centre (institute_id, cycle_id, work_centre_id, coordinator_user_id, link_shared_at)
+       SELECT $1, $2, a.work_centre_id, a.user_id, now()
+       FROM core.user_role_assignment a
+       JOIN core.role r ON r.role_id = a.role_id AND r.role_code = 'WC_COORDINATOR'
+       WHERE a.institute_id = $1 AND a.is_active AND a.work_centre_id IS NOT NULL
+       ON CONFLICT (cycle_id, work_centre_id) DO NOTHING`,
+      [iid, c.rows[0].cycle_id],
+    );
+    await client.query("COMMIT");
+    res.status(201).json({ cycleId: c.rows[0].cycle_id });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    sendError(res, err);
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/pcc/cycles/:id/extend", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => {
+  const closeAt = req.body?.closeAt;
+  const reason = req.body?.reason || "Extended by PCC";
+  await pool.query(
+    `UPDATE pragati.awp_cycle SET submission_close_at = $2::timestamptz, updated_at = now(), updated_by = $3
+     WHERE cycle_id = $1`,
+    [req.params.id, closeAt, req.session.user.id],
+  );
+  await pool.query(
+    `UPDATE pragati.awp_cycle_window SET ends_at = $2::timestamptz, extension_reason = $3
+     WHERE cycle_id = $1 AND window_type = 'SUBMISSION'`,
+    [req.params.id, closeAt, reason],
+  );
+  res.json({ ok: true });
+});
+
+router.post("/pcc/cycles/:id/close", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => {
+  await pool.query(
+    `UPDATE pragati.awp_cycle SET status = 'CLOSED', closed_at = now(), updated_at = now(), updated_by = $2
+     WHERE cycle_id = $1`,
+    [req.params.id, req.session.user.id],
+  );
+  res.json({ ok: true });
+});
+
+router.get("/pcc/work-centres", requirePerm("PCC_WORK_CENTRES"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const { rows } = await pool.query(
+    `SELECT w.work_centre_id, w.work_centre_code, w.work_centre_name, w.work_centre_type, w.region, w.is_active,
+            u.full_name AS coordinator_name, u.cpf_no AS coordinator_cpf, u.designation,
+            a.valid_from AS coordinator_since,
+            (SELECT count(*) FROM core.user_role_assignment x WHERE x.work_centre_id = w.work_centre_id AND x.is_active) AS users,
+            (SELECT count(*) FROM core.user_role_assignment x
+               JOIN core.role r ON r.role_id = x.role_id AND r.role_code IN ('L3_PROPOSER','WC_L2')
+             WHERE x.work_centre_id = w.work_centre_id AND x.is_active) AS unscheduled_submitters,
+            (SELECT h.status FROM core.coordinator_handover h WHERE h.work_centre_id = w.work_centre_id ORDER BY h.created_at DESC LIMIT 1) AS handover_status
+     FROM master.work_centre w
+     LEFT JOIN LATERAL (
+       SELECT a.user_id, a.valid_from FROM core.user_role_assignment a
+       JOIN core.role r ON r.role_id = a.role_id AND r.role_code = 'WC_COORDINATOR'
+       WHERE a.work_centre_id = w.work_centre_id AND a.is_active AND a.institute_id = $1
+       ORDER BY a.valid_from DESC LIMIT 1
+     ) a ON true
+     LEFT JOIN core.user_account u ON u.user_id = a.user_id
+     WHERE w.is_active
+     ORDER BY w.work_centre_name`,
+    [iid],
+  );
+  const handovers = await pool.query(
+    `SELECT h.*, wo.full_name AS outgoing_name, wi.full_name AS incoming_name, w.work_centre_name
+     FROM core.coordinator_handover h
+     JOIN master.work_centre w ON w.work_centre_id = h.work_centre_id
+     LEFT JOIN core.user_account wo ON wo.user_id = h.outgoing_user_id
+     LEFT JOIN core.user_account wi ON wi.user_id = h.incoming_user_id
+     WHERE h.institute_id = $1 AND h.status NOT IN ('EFFECTIVE','CANCELLED','DRAFT')
+     ORDER BY h.created_at DESC`,
+    [iid],
+  );
+  res.json({ items: rows, pendingHandovers: handovers.rows });
+});
+
+router.post("/pcc/work-centres/handover/:id/update-master", requirePerm("PCC_WORK_CENTRES"), async (req, res) => {
+  const user = req.session.user;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const h = await client.query(`SELECT * FROM core.coordinator_handover WHERE handover_id = $1 FOR UPDATE`, [req.params.id]);
+    if (!h.rows[0]) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "not_found" });
+    }
+    const row = h.rows[0];
+    await client.query(
+      `UPDATE core.user_role_assignment SET is_active = false, valid_to = CURRENT_DATE, updated_at = now()
+       WHERE work_centre_id = $1 AND is_active
+         AND role_id = (SELECT role_id FROM core.role WHERE role_code = 'WC_COORDINATOR' AND institute_id IS NULL)
+         AND user_id = $2`,
+      [row.work_centre_id, row.outgoing_user_id],
+    );
+    const role = await client.query(`SELECT role_id FROM core.role WHERE role_code = 'WC_COORDINATOR' AND institute_id IS NULL`);
+    await client.query(
+      `INSERT INTO core.user_role_assignment (institute_id, user_id, role_id, work_centre_id, valid_from, granted_by_user_id, is_active)
+       VALUES ($1,$2,$3,$4,COALESCE($5::date, CURRENT_DATE),$6,true)`,
+      [row.institute_id, row.incoming_user_id, role.rows[0].role_id, row.work_centre_id, row.effective_from, user.id],
+    );
+    await client.query(
+      `UPDATE pragati.awp_cycle_work_centre SET coordinator_user_id = $1
+       WHERE work_centre_id = $2 AND cycle_id IN (SELECT cycle_id FROM pragati.awp_cycle WHERE status = 'OPEN')`,
+      [row.incoming_user_id, row.work_centre_id],
+    );
+    await client.query(`UPDATE core.coordinator_handover SET status = 'EFFECTIVE', updated_at = now(), updated_by = $2 WHERE handover_id = $1`, [
+      req.params.id,
+      user.id,
+    ]);
+    await client.query("COMMIT");
+    res.json({ ok: true });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    sendError(res, err);
+  } finally {
+    client.release();
+  }
+});
+
+router.get("/pcc/mis", requirePerm("PCC_MIS_READ"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const { rows } = await pool.query(
+    `SELECT p.proposal_id, p.proposal_no, p.status, p.first_submitted_at,
+            pv.title, w.work_centre_name, d.department_name, pt.type_name,
+            fc.category_name, ws.wc_display_label, ws.wc_progress_step
+     FROM pragati.proposal p
+     LEFT JOIN pragati.proposal_version pv ON pv.version_id = p.current_version_id
+     LEFT JOIN master.work_centre w ON w.work_centre_id = p.work_centre_id
+     LEFT JOIN master.department d ON d.department_id = p.department_id
+     LEFT JOIN master.project_type pt ON pt.project_type_id = p.project_type_id
+     LEFT JOIN master.project_category fc ON fc.category_id = p.category_id
+     LEFT JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+     LEFT JOIN wf.workflow_stage ws ON ws.stage_id = wi.current_stage_id
+     WHERE p.institute_id = $1 AND p.status <> 'DRAFT'
+     ORDER BY p.first_submitted_at DESC NULLS LAST
+     LIMIT 500`,
+    [iid],
+  );
+  const byStage = await pool.query(
+    `SELECT COALESCE(ws.wc_display_label, p.status) AS stage, count(*)::int AS n
+     FROM pragati.proposal p
+     LEFT JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+     LEFT JOIN wf.workflow_stage ws ON ws.stage_id = wi.current_stage_id
+     WHERE p.institute_id = $1 AND p.status <> 'DRAFT'
+     GROUP BY 1 ORDER BY n DESC`,
+    [iid],
+  );
+  res.json({ projects: rows, byStage: byStage.rows });
+});
+
+router.get("/pcc/proposals/:id", requirePerm("PCC_MIS_READ"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const { rows } = await pool.query(
+    `SELECT p.*, pv.*, w.work_centre_name, d.department_name, pt.type_name,
+            oc.category_name AS original_category_name, fc.category_name AS final_category_name,
+            ws.wc_display_label, ws.wc_progress_step, ws.stage_name
+     FROM pragati.proposal p
+     LEFT JOIN pragati.proposal_version pv ON pv.version_id = p.current_version_id
+     LEFT JOIN master.work_centre w ON w.work_centre_id = p.work_centre_id
+     LEFT JOIN master.department d ON d.department_id = p.department_id
+     LEFT JOIN master.project_type pt ON pt.project_type_id = p.project_type_id
+     LEFT JOIN master.project_category oc ON oc.category_id = p.original_category_id
+     LEFT JOIN master.project_category fc ON fc.category_id = p.category_id
+     LEFT JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+     LEFT JOIN wf.workflow_stage ws ON ws.stage_id = wi.current_stage_id
+     WHERE p.proposal_id = $1 AND p.institute_id = $2`,
+    [req.params.id, iid],
+  );
+  if (!rows[0]) return res.status(404).json({ error: "not_found" });
+  const events = await pool.query(
+    `SELECT e.*, u.full_name AS performed_by_name, fs.stage_name AS from_stage, ts.stage_name AS to_stage
+     FROM wf.workflow_event_log e
+     LEFT JOIN core.user_account u ON u.user_id = e.performed_by
+     LEFT JOIN wf.workflow_stage fs ON fs.stage_id = e.from_stage_id
+     LEFT JOIN wf.workflow_stage ts ON ts.stage_id = e.to_stage_id
+     WHERE e.instance_id = $1 ORDER BY e.performed_at`,
+    [rows[0].workflow_instance_id],
+  );
+  res.json({ proposal: rows[0], events: events.rows });
+});
+
+router.get("/pcc/notifications", requirePerm("NOTIF_READ"), async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT * FROM notif.notification WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`,
+    [req.session.user.id],
+  );
+  res.json({ notifications: rows });
+});
+
+router.get("/pcc/audit", requirePerm("PCC_AUDIT_READ"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const { rows } = await pool.query(
+    `SELECT a.*, u.full_name AS actor_name
+     FROM audit.audit_log a
+     LEFT JOIN core.user_account u ON u.user_id = a.actor_user_id
+     WHERE a.institute_id = $1 OR a.institute_id IS NULL
+     ORDER BY a.occurred_at DESC
+     LIMIT 200`,
+    [iid],
+  );
+  // also include workflow events as audit-like stream
+  const events = await pool.query(
+    `SELECT e.performed_at AS occurred_at, u.full_name AS actor_name, e.action_code AS action,
+            'wf' AS schema_name, 'proposal' AS entity_type, p.proposal_no AS entity_id, e.remarks AS details
+     FROM wf.workflow_event_log e
+     LEFT JOIN core.user_account u ON u.user_id = e.performed_by
+     LEFT JOIN wf.workflow_instance wi ON wi.instance_id = e.instance_id
+     LEFT JOIN pragati.proposal p ON p.proposal_id = wi.entity_id
+     WHERE e.institute_id = $1
+     ORDER BY e.performed_at DESC LIMIT 200`,
+    [iid],
+  );
+  res.json({ audit: rows, workflow: events.rows });
+});
+
+router.get("/pcc/tac", requirePerm("PCC_TAC_MANAGE"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const meetings = await pool.query(
+    `SELECT m.*, c.cycle_code, c.title AS cycle_title
+     FROM pragati.tac_meeting m
+     LEFT JOIN pragati.awp_cycle c ON c.cycle_id = m.cycle_id
+     WHERE m.institute_id = $1 ORDER BY m.meeting_date DESC NULLS LAST`,
+    [iid],
+  );
+  const cleared = await pool.query(
+    `SELECT p.proposal_id, p.proposal_no, pv.title, w.work_centre_name, d.department_name
+     FROM pragati.proposal p
+     LEFT JOIN pragati.proposal_version pv ON pv.version_id = p.current_version_id
+     LEFT JOIN master.work_centre w ON w.work_centre_id = p.work_centre_id
+     LEFT JOIN master.department d ON d.department_id = p.department_id
+     LEFT JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+     LEFT JOIN wf.workflow_stage ws ON ws.stage_id = wi.current_stage_id
+     WHERE p.institute_id = $1 AND (p.status = 'APPROVED' OR ws.stage_code = 'APPROVED')
+     ORDER BY p.proposal_no
+     LIMIT 50`,
+    [iid],
+  );
+  res.json({ meetings: meetings.rows, hoiCleared: cleared.rows });
+});
+
+export default router;

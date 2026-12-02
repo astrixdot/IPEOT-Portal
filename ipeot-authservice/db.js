@@ -17,10 +17,18 @@ pool.on("error", (err) => {
   console.error("pg pool error", err);
 });
 
-export async function recordAudit({ entity, entityId, action, actorId, payload }) {
-  await pool.query(
-    `INSERT INTO ipeot.audit_log (entity, entity_id, action, actor_id, payload)
-     VALUES ($1, $2, $3, $4, $5::jsonb)`,
-    [entity, entityId == null ? null : String(entityId), action, actorId ?? null, JSON.stringify(payload ?? {})],
-  );
+export async function recordAudit({ entity, entityId, action, actorId, payload, instituteId = null }) {
+  try {
+    await pool.query(
+      `INSERT INTO audit.audit_log (institute_id, actor_user_id, action, schema_name, entity_type, entity_id, new_values)
+       VALUES ($1, $2, $3, 'app', $4, $5, $6::jsonb)`,
+      [instituteId, actorId ?? null, action, entity, entityId == null ? null : String(entityId), JSON.stringify(payload ?? {})],
+    );
+  } catch {
+    await pool.query(
+      `INSERT INTO ipeot.audit_log (entity, entity_id, action, actor_id, payload)
+       VALUES ($1, $2, $3, $4, $5::jsonb)`,
+      [entity, entityId == null ? null : String(entityId), action, actorId ?? null, JSON.stringify(payload ?? {})],
+    );
+  }
 }

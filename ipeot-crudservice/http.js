@@ -4,6 +4,13 @@ export function httpError(status, error) {
   return err;
 }
 
+export function sendError(res, err) {
+  const status = err?.status || 500;
+  const code = err?.code || err?.message || "internal_error";
+  if (status >= 500) console.error(err);
+  return res.status(status).json({ error: code, message: err?.message });
+}
+
 export function idParam(value) {
   const id = Number(value);
   if (!Number.isInteger(id) || id <= 0) throw httpError(400, "invalid_id");

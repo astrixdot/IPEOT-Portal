@@ -19,6 +19,7 @@ function user(partial: Partial<SessionUser>): SessionUser {
 describe("can", () => {
   it("lets administrators through", () => {
     expect(can(user({ roles: [{ code: "ADMIN", name: "Administrator", scope: "global", departmentId: null, workCentreId: null, delegated: false, delegatedFrom: null }] }), "admin.users.write")).toBe(true);
+    expect(can(user({ roles: [{ code: "SYS_ADMIN", name: "System Administrator", scope: "INSTITUTE", departmentId: null, workCentreId: null, delegated: false, delegatedFrom: null }] }), "DASHBOARD_WC")).toBe(true);
   });
 
   it("checks the permission list for other roles", () => {

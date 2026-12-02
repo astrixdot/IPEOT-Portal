@@ -15,6 +15,10 @@ export type SessionUser = {
   email: string | null;
   departmentId: number | null;
   workCentreId: number | null;
+  instituteId?: number | null;
+  designation?: string | null;
+  orgUnitName?: string | null;
+  persona?: string | null;
   roles: RoleGrant[];
   permissions: string[];
 };

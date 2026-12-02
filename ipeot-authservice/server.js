@@ -22,25 +22,33 @@ app.get("/ping", (_req, res) => {
   res.json({ ok: true, service: "ipeot-authservice" });
 });
 
+app.get("/api/auth/config", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  const devHint = process.env.NODE_ENV !== "production" && !process.env.LDAP_URL;
+  res.json({
+    ldap: Boolean(process.env.LDAP_URL),
+    devHint: devHint ? { cpf: "100010", password: "Ipeot@123" } : null,
+  });
+});
+
 app.use(sessionMiddleware());
 app.use("/api/auth", (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
 
-app.get("/api/auth/config", (_req, res) => {
-  const devHint = process.env.NODE_ENV !== "production" && !process.env.LDAP_URL;
-  res.json({
-    ldap: Boolean(process.env.LDAP_URL),
-    devHint: devHint ? { cpf: "100001", password: "Ipeot@123" } : null,
-  });
-});
-
 async function localUserId(cpf, password) {
-  const { rows } = await pool.query(
-    "SELECT id, password_hash FROM ipeot.users WHERE cpf = $1 AND active",
-    [cpf],
-  );
+  let rows = [];
+  try {
+    const r = await pool.query(
+      `SELECT user_id AS id, password_hash FROM core.user_account WHERE cpf_no = $1 AND is_active`,
+      [cpf],
+    );
+    rows = r.rows;
+  } catch {
+    const r = await pool.query(`SELECT id, password_hash FROM ipeot.users WHERE cpf = $1 AND active`, [cpf]);
+    rows = r.rows;
+  }
   const hash = rows[0]?.password_hash || dummyHash;
   const matches = await bcrypt.compare(password, hash);
   if (!rows[0]?.password_hash || !matches) return null;
@@ -78,7 +86,11 @@ app.post("/api/auth/login", async (req, res, next) => {
     }
     const user = await sessionPrincipal(userId);
     if (!user) return res.status(401).json({ error: "invalid_credentials" });
-    await pool.query("UPDATE ipeot.users SET last_login_at = now() WHERE id = $1", [userId]);
+    try {
+      await pool.query("UPDATE core.user_account SET last_login_at = now() WHERE user_id = $1", [userId]);
+    } catch {
+      await pool.query("UPDATE ipeot.users SET last_login_at = now() WHERE id = $1", [userId]);
+    }
     await recordAudit({
       entity: "user",
       entityId: userId,

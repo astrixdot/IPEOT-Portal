@@ -6,6 +6,9 @@ import { sessionPrincipal } from "./directory.js";
 import adminRoutes from "./routes/admin.js";
 import portalRoutes from "./routes/portal.js";
 import proposalRoutes from "./routes/proposals.js";
+import limsRoutes from "./routes/lims.js";
+import wcRoutes from "./routes/wc.js";
+import pccRoutes from "./routes/pcc.js";
 
 const app = express();
 const port = Number(process.env.PORT || process.env.DEV_PORT || 3034);
@@ -70,6 +73,9 @@ api.use(requireAuth);
 api.use(adminRoutes);
 api.use(portalRoutes);
 api.use(proposalRoutes);
+api.use(limsRoutes);
+api.use(wcRoutes);
+api.use(pccRoutes);
 app.use("/api/crud/v1", attachUser, api);
 
 app.use((req, res) => {

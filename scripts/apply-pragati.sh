@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Apply PRAGATI Phase 1 schema + seed to the ipeot database on digi_postgres_db.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DB_CONTAINER="${DB_CONTAINER:-digi_postgres_db}"
+DB_USER="${DB_USER:-digi_user}"
+DB_NAME="${DB_NAME:-ipeot}"
+
+echo "Ensuring database ${DB_NAME} exists…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 -c \
+  "SELECT 1 FROM pg_database WHERE datname = '${DB_NAME}'" | grep -q 1 || \
+  docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d postgres -c "CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};"
+
+echo "Applying 010_pragati_phase1.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/010_pragati_phase1.sql"
+
+echo "Applying 011_pragati_seed.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/011_pragati_seed.sql"
+
+echo "Applying 013_sessions.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/013_sessions.sql"
+
+echo "Applying 014_rename (noop if already pragati)…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/014_rename_pravah_to_pragati.sql"
+
+echo "Applying 015_pcc_permissions.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/015_pcc_permissions.sql"
+
+echo "Done. PCC CPF 100002 / WC CPF 100010 · password Ipeot@123"

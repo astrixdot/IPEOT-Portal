@@ -18,8 +18,8 @@ export function sessionMiddleware() {
     proxy: true,
     store: new PgSession({
       pool,
-      schemaName: "ipeot",
-      tableName: "user_sessions",
+      schemaName: "public",
+      tableName: "sessions",
       createTableIfMissing: false,
     }),
     cookie: {

@@ -85,13 +85,13 @@ function DepartmentSection({ rows, loading, error, writable }: { rows: Departmen
       {error ? <Banner>{errorText(error)}</Banner> : null}
       {message ? <Banner>{message}</Banner> : null}
       {writable ? (
-        <form className="mb-4 grid gap-3 rounded-lg border border-slate-200 bg-white p-4 md:grid-cols-[8rem_1fr_auto]" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
+        <form className="mb-4 grid gap-3 rounded-lg border border-line bg-surface p-4 md:grid-cols-[8rem_1fr_auto]" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
           <input className={field} placeholder="Code" value={code} onChange={(e) => setCode(e.target.value)} required />
           <input className={field} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required />
           <button className={btn} type="submit" disabled={create.isPending}>Add department</button>
         </form>
       ) : null}
-      {loading ? <p className="text-sm text-slate-500">Loading…</p> : <SimpleRows rows={rows.map((row) => [row.code, row.name, row.active ? "Active" : "Inactive"])} columns={["Code", "Name", "Status"]} />}
+      {loading ? <p className="text-sm text-ink-3">Loading…</p> : <SimpleRows rows={rows.map((row) => [row.code, row.name, row.active ? "Active" : "Inactive"])} columns={["Code", "Name", "Status"]} />}
     </section>
   );
 }
@@ -128,7 +128,7 @@ function CentreSection({
       {error ? <Banner>{errorText(error)}</Banner> : null}
       {message ? <Banner>{message}</Banner> : null}
       {writable ? (
-        <form className="mb-4 grid gap-3 rounded-lg border border-slate-200 bg-white p-4 md:grid-cols-4" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
+        <form className="mb-4 grid gap-3 rounded-lg border border-line bg-surface p-4 md:grid-cols-4" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
           <input className={field} placeholder="Code" value={code} onChange={(e) => setCode(e.target.value)} required />
           <input className={field} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required />
           <select className={field} value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} required>
@@ -138,7 +138,7 @@ function CentreSection({
           <button className={btn} type="submit" disabled={create.isPending}>Add work centre</button>
         </form>
       ) : null}
-      {loading ? <p className="text-sm text-slate-500">Loading…</p> : (
+      {loading ? <p className="text-sm text-ink-3">Loading…</p> : (
         <SimpleRows rows={rows.map((row) => [row.code, row.name, row.departmentCode ?? "—", row.active ? "Active" : "Inactive"])} columns={["Code", "Name", "Department", "Status"]} />
       )}
     </section>
@@ -186,7 +186,7 @@ function TypeSection({
       {error ? <Banner>{errorText(error)}</Banner> : null}
       {message ? <Banner>{message}</Banner> : null}
       {writable ? (
-        <form className="mb-4 grid gap-3 rounded-lg border border-slate-200 bg-white p-4 md:grid-cols-5" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
+        <form className="mb-4 grid gap-3 rounded-lg border border-line bg-surface p-4 md:grid-cols-5" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
           <input className={field} placeholder="Code" value={code} onChange={(e) => setCode(e.target.value)} required />
           <input className={field} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required />
           <select className={field} value={departmentId} onChange={(e) => { setDepartmentId(e.target.value); setWorkCentreId(""); }} required>
@@ -200,7 +200,7 @@ function TypeSection({
           <button className={btn} type="submit" disabled={create.isPending}>Add study type</button>
         </form>
       ) : null}
-      {loading ? <p className="text-sm text-slate-500">Loading…</p> : (
+      {loading ? <p className="text-sm text-ink-3">Loading…</p> : (
         <SimpleRows
           rows={rows.map((row) => [row.code, row.name, row.departmentCode ?? "—", row.workCentreCode ?? "—", row.active ? "Active" : "Inactive"])}
           columns={["Code", "Name", "Department", "Work centre", "Status"]}
@@ -212,14 +212,14 @@ function TypeSection({
 
 function SimpleRows({ columns, rows }: { columns: string[]; rows: string[][] }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+    <div className="overflow-x-auto rounded-lg border border-line bg-surface">
       <table className="min-w-full text-left text-sm">
-        <thead className="bg-slate-50 text-slate-500">
+        <thead className="bg-surface-2 text-ink-3">
           <tr>{columns.map((column) => <th key={column} className="px-3 py-2 font-medium">{column}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.join("|")} className="border-t border-slate-100">
+            <tr key={row.join("|")} className="border-t border-line">
               {row.map((cell, index) => <td key={`${row[0]}-${index}`} className="px-3 py-2">{cell}</td>)}
             </tr>
           ))}
