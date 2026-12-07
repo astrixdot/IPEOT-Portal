@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { pool } from "../db.js";
 import { sendError } from "../http.js";
+import { loadProposalSections } from "../proposal-sections.js";
 
 const router = Router();
 
@@ -74,10 +75,23 @@ router.get("/pcc/dashboard", requirePerm("PCC_DASHBOARD"), async (req, res) => {
         `SELECT count(*)::int AS n FROM wf.workflow_event_log e WHERE e.institute_id = $1`,
         [iid],
       );
+      const flow = await c.query(
+        `SELECT
+           count(*) FILTER (WHERE ws.stage_code = 'PCC_ROUTE' AND p.status <> 'RETURNED')::int AS project_center,
+           count(*) FILTER (WHERE ws.stage_code IN ('HOD_ENDORSE','IC_REVIEW','AUTHORISATION'))::int AS with_departments,
+           count(*) FILTER (WHERE ws.stage_code = 'APPROVED')::int AS published,
+           count(*) FILTER (WHERE p.status = 'RETURNED')::int AS returned
+         FROM pragati.proposal p
+         LEFT JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+         LEFT JOIN wf.workflow_stage ws ON ws.stage_id = wi.current_stage_id
+         WHERE p.institute_id = $1 AND p.status <> 'DRAFT'`,
+        [iid],
+      );
       return {
         cycle: cycle.rows[0] || null,
         counts: { ...counts.rows[0], actionsToday: actionsToday.rows[0]?.n || 0, actionsTotal: actionsTotal.rows[0]?.n || 0 },
         byDepartment: byDept.rows,
+        flow: flow.rows[0],
       };
     });
     res.json(data);
@@ -520,7 +534,8 @@ router.get("/pcc/proposals/:id", requirePerm("PCC_MIS_READ"), async (req, res) =
      WHERE e.instance_id = $1 ORDER BY e.performed_at`,
     [rows[0].workflow_instance_id],
   );
-  res.json({ proposal: rows[0], events: events.rows });
+  const sections = await loadProposalSections(pool, rows[0].version_id);
+  res.json({ proposal: rows[0], sections, events: events.rows });
 });
 
 router.get("/pcc/notifications", requirePerm("NOTIF_READ"), async (req, res) => {

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { pool } from "../db.js";
 import { sendError } from "../http.js";
+import { loadForm, loadProposalSections, recordProposalSubmission, saveProposalSections } from "../proposal-sections.js";
 
 const router = Router();
 
@@ -287,6 +288,15 @@ router.post("/wc/submission/projects", requirePerm("PROPOSAL_SUBMIT_SCHEDULED"),
         ver.rows[0].version_id,
         prop.rows[0].proposal_id,
       ]);
+      await saveProposalSections(c, {
+        instituteId: iid,
+        proposalId: prop.rows[0].proposal_id,
+        versionId: ver.rows[0].version_id,
+        userId: user.id,
+        categoryCode: "SCHEDULED",
+        values: body,
+        equipment: body.equipment,
+      });
 
       if (body.coordinator) {
         await c.query(
@@ -384,6 +394,13 @@ router.post("/wc/submission/submit", requirePerm("PROPOSAL_SUBMIT_SCHEDULED"), a
           `UPDATE pragati.proposal_version SET is_submitted = true, submitted_at = now() WHERE version_id = $1`,
           [row.current_version_id],
         );
+        await recordProposalSubmission(c, {
+          instituteId: iid,
+          proposalId: row.proposal_id,
+          versionId: row.current_version_id,
+          userId: user.id,
+          finalStatus: "SUBMITTED",
+        });
 
         const inst = await c.query(
           `INSERT INTO wf.workflow_instance (institute_id, workflow_id, entity_type, entity_id, current_stage_id, status, started_by)
@@ -519,6 +536,15 @@ router.post("/wc/unscheduled", requirePerm("PROPOSAL_SUBMIT_UNSCHEDULED"), async
         ver.rows[0].version_id,
         prop.rows[0].proposal_id,
       ]);
+      await saveProposalSections(c, {
+        instituteId: iid,
+        proposalId: prop.rows[0].proposal_id,
+        versionId: ver.rows[0].version_id,
+        userId: user.id,
+        categoryCode: "UNSCHEDULED",
+        values: body,
+        equipment: body.equipment,
+      });
 
       await c.query(
         `INSERT INTO pragati.proposal_officer (
@@ -544,6 +570,13 @@ router.post("/wc/unscheduled", requirePerm("PROPOSAL_SUBMIT_UNSCHEDULED"), async
            WHERE proposal_id = $2`,
           [proposalNo, prop.rows[0].proposal_id],
         );
+        await recordProposalSubmission(c, {
+          instituteId: iid,
+          proposalId: prop.rows[0].proposal_id,
+          versionId: ver.rows[0].version_id,
+          userId: user.id,
+          finalStatus: "SUBMITTED",
+        });
 
         const wf = await c.query(
           `SELECT w.workflow_id, s.stage_id, s.approver_role_id
@@ -985,6 +1018,19 @@ router.post("/wc/handover", requirePerm("HANDOVER_INITIATE"), async (req, res) =
   }
 });
 
+router.get("/wc/form", requirePerm("PROPOSAL_READ"), async (req, res) => {
+  const category = String(req.query.category || "").toUpperCase() || null;
+  const client = await pool.connect();
+  try {
+    const form = await loadForm(client, instituteId(req.session.user), category);
+    res.json(form);
+  } catch (err) {
+    sendError(res, err);
+  } finally {
+    client.release();
+  }
+});
+
 router.get("/wc/proposals/:id", requirePerm("PROPOSAL_READ"), async (req, res) => {
   const workCentreId = wcId(req.session.user);
   const { rows } = await pool.query(
@@ -1013,7 +1059,8 @@ router.get("/wc/proposals/:id", requirePerm("PROPOSAL_READ"), async (req, res) =
      WHERE e.instance_id = $1 ORDER BY e.performed_at`,
     [rows[0].workflow_instance_id],
   );
-  res.json({ proposal: rows[0], events: events.rows });
+  const sections = await loadProposalSections(pool, rows[0].version_id);
+  res.json({ proposal: rows[0], sections, events: events.rows });
 });
 
 export default router;

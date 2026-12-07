@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorText } from "../../api";
 import { Banner, btn, field } from "../../ui";
@@ -67,10 +66,15 @@ export function PccCycles() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs text-ink-3"><Link to="/pcc" className="text-teal-ink hover:underline">Dashboard</Link> / AWP Cycles</p>
-          <h1 className="mt-1 font-display text-3xl font-semibold">Annual Work Plan</h1>
+          <p className="text-xs tracking-[0.04em] text-[var(--text3)]">AWP</p>
+          <h1 className="mt-1 text-[26px] font-semibold tracking-[-0.02em]">Annual Work Plan</h1>
         </div>
-        <button type="button" className={`${btn} bg-navy text-white`} onClick={() => setShowNew(true)}>+ New cycle</button>
+        <button type="button" className="rounded-xl bg-[var(--primary)] px-[22px] py-[11px] text-sm font-semibold text-white" onClick={() => setShowNew(true)}>+ New cycle</button>
+      </div>
+      <div className="flex gap-6 border-b border-[var(--border)] text-sm">
+        <span className="border-b-2 border-[var(--primary)] pb-2 font-semibold text-[var(--primary)]">Submissions</span>
+        <span className="pb-2 text-[var(--text2)]">Window &amp; settings</span>
+        <span className="pb-2 text-[var(--text2)]">Past cycles</span>
       </div>
 
       {error ? <Banner>{error}</Banner> : null}

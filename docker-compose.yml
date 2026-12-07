@@ -1,26 +1,49 @@
 # IPEOT Portal — separate stack from ADB (docker-compose.yml at repo root).
 #
-# Postgres: shared digi_postgres_db — database ipeot (see migrations/README.md).
-# Default env: host.docker.internal:5490 (+ extra_hosts below). Alt: digi_postgres_db:5432 on digi_net.
+# Postgres is the ipeot-postgres service in this file (database ipeot).
+# The shared digi_postgres_db container on host port 5490 is a local machine
+# setup and is not part of this stack. This service is published on 5492 so
+# the two can run side by side. App containers use ipeot-postgres:5432.
+# The first start loads ipeot.sql into an empty data volume.
 #
 # Host ports (avoid conflicts with ADB 8080/9443 and digi 8001–8008):
 #   HAProxy  8280 → HTTP, 9643 → HTTPS (when ipeot.pem is configured)
+#   Postgres 5492
 #   Direct debug (optional): 9991 auth, 3034 crud, 5051 upload, 8011 notifications, 3035 integration
 #
 # Usage:
 #   cp env/ipeot.env.example env/ipeot.env
-#   docker compose -f "IPEOT Portal/docker-compose.yml" up -d --build
+#   docker compose up -d --build
 
 name: ipeot
 
 networks:
   ipeot_net:
     name: ipeot_net
-  digi_net:
-    external: true
-    name: microservices_digi_network
 
 services:
+  ipeot-postgres:
+    image: postgres:15
+    container_name: ipeot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: digi_user
+      POSTGRES_PASSWORD: digi_password
+      POSTGRES_DB: ipeot
+    ports:
+      - "${IPEOT_POSTGRES_HOST_PORT:-5492}:5432"
+    volumes:
+      - ipeot_pgdata:/var/lib/postgresql/data
+      - ./ipeot.sql:/docker-entrypoint-initdb.d/01-ipeot.sql:ro
+    networks:
+      - ipeot_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U digi_user -d ipeot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
   ipeot-web:
     build:
       context: ./ipeot-web
@@ -50,9 +73,9 @@ services:
       - "${IPEOT_AUTH_HOST_PORT:-9991}:9991"
     networks:
       - ipeot_net
-      - digi_net
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    depends_on:
+      ipeot-postgres:
+        condition: service_healthy
     healthcheck:
       test:
         [
@@ -79,9 +102,9 @@ services:
       - "${IPEOT_CRUD_HOST_PORT:-3034}:3034"
     networks:
       - ipeot_net
-      - digi_net
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    depends_on:
+      ipeot-postgres:
+        condition: service_healthy
     healthcheck:
       test:
         [
@@ -157,9 +180,9 @@ services:
       - "${IPEOT_INTEGRATION_HOST_PORT:-3035}:3035"
     networks:
       - ipeot_net
-      - digi_net
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    depends_on:
+      ipeot-postgres:
+        condition: service_healthy
     healthcheck:
       test:
         [
@@ -214,3 +237,4 @@ services:
 
 volumes:
   ipeot_uploads:
+  ipeot_pgdata:

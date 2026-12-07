@@ -2,6 +2,7 @@ import { RouterProvider, createBrowserRouter } from "react-router";
 import { RequireAuth } from "./RequireAuth";
 import { HomeRedirect } from "./HomeRedirect";
 import { Shell } from "./layout/Shell";
+import { PccShell } from "./layout/PccShell";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { AwpPage, InboxPage, ProjectsPage } from "./pages/Lists";
@@ -58,6 +59,15 @@ const router = createBrowserRouter([
           { path: "wc/access", element: <WcAccess /> },
           { path: "wc/handover", element: <WcHandover /> },
           { path: "wc/proposals/:id", element: <WcProposalDetail /> },
+          { path: "admin/masters", element: <AdminMastersPage /> },
+          { path: "admin/users", element: <AdminUsersPage /> },
+          { path: "admin/workflow", element: <MatrixPage /> },
+          { path: "admin/audit", element: <AuditPage /> },
+        ],
+      },
+      {
+        element: <PccShell />,
+        children: [
           { path: "pcc", element: <PccDashboard /> },
           { path: "pcc/inbox", element: <PccProjectCenter /> },
           { path: "pcc/actions", element: <PccActions /> },
@@ -70,10 +80,6 @@ const router = createBrowserRouter([
           { path: "pcc/notifications", element: <PccNotifications /> },
           { path: "pcc/audit", element: <PccAudit /> },
           { path: "pcc/proposals/:id", element: <PccProposalDetail /> },
-          { path: "admin/masters", element: <AdminMastersPage /> },
-          { path: "admin/users", element: <AdminUsersPage /> },
-          { path: "admin/workflow", element: <MatrixPage /> },
-          { path: "admin/audit", element: <AuditPage /> },
         ],
       },
     ],

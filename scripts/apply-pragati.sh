@@ -26,4 +26,7 @@ docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP
 echo "Applying 015_pcc_permissions.sql…"
 docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/015_pcc_permissions.sql"
 
+echo "Applying 016_proposal_sections.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/016_proposal_sections.sql"
+
 echo "Done. PCC CPF 100002 / WC CPF 100010 · password Ipeot@123"
