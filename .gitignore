@@ -4,6 +4,11 @@ dist/
 env/ipeot.env
 backups/
 scripts/dnt-demo-users.sql
+scripts/dnt-demo-data.sql
+scripts/dnt-demo-data.mjs
+scripts/dnt-demo-data-down.sql
 *.log
+ipeot-web/test-results/
+ipeot-web/playwright-report/
 .DS_Store
 ~$*
