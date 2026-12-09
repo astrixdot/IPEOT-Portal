@@ -282,6 +282,26 @@ router.get("/dnt/initiatives/:id", requirePerm("DNT_PORTFOLIO_READ"), handleTx(a
     }
     return review;
   });
+  if (!canReadRestricted(user, rows[0].department_id)) {
+    const markers = await c.query(
+      `SELECT kind, review_id, review_type, phase, status, document_id FROM pragati.dnt_restricted_markers($1)`,
+      [id],
+    );
+    const seenReviews = new Set(reviews.map((review) => String(review.review_id)));
+    for (const marker of markers.rows) {
+      if (marker.kind === "review" && !seenReviews.has(String(marker.review_id))) {
+        reviews.push({
+          review_id: marker.review_id,
+          review_type: marker.review_type,
+          phase: marker.phase,
+          status: marker.status,
+          confidentiality: "RESTRICTED",
+          restricted: true,
+        });
+      }
+    }
+    rows[0].restrictedDocumentIds = markers.rows.filter((marker) => marker.kind === "document").map((marker) => marker.document_id);
+  }
   const decisions = await c.query(
     `SELECT m.meeting_no, m.meeting_date, ai.agenda_item_id, ai.carried_from_agenda_item_id, td.decision, td.remarks
      FROM pragati.tac_agenda_item ai
@@ -327,11 +347,16 @@ router.get("/dnt/initiatives/:id", requirePerm("DNT_PORTFOLIO_READ"), handleTx(a
     milestones: milestones.rows,
     reviews,
     decisions: decisions.rows,
-    documents: documents.rows.map((doc) => (
-      doc.confidentiality === "RESTRICTED" && !canReadRestricted(user, rows[0].department_id)
-        ? { document_id: doc.document_id, confidentiality: "RESTRICTED", restricted: true }
-        : doc
-    )),
+    documents: [
+      ...documents.rows.map((doc) => (
+        doc.confidentiality === "RESTRICTED" && !canReadRestricted(user, rows[0].department_id)
+          ? { document_id: doc.document_id, confidentiality: "RESTRICTED", restricted: true }
+          : doc
+      )),
+      ...(rows[0].restrictedDocumentIds || [])
+        .filter((documentId) => !documents.rows.some((doc) => String(doc.document_id) === String(documentId)))
+        .map((documentId) => ({ document_id: documentId, confidentiality: "RESTRICTED", restricted: true })),
+    ],
     events: events.rows,
     workstreams: workstreams.rows,
     clarifications: clarifications.rows,
@@ -341,7 +366,12 @@ router.get("/dnt/initiatives/:id", requirePerm("DNT_PORTFOLIO_READ"), handleTx(a
 
 router.get("/dnt/initiatives/:id/actions", handleTx(async (c, req) => {
   const user = req.session.user;
-  const proposal = await c.query(`SELECT workflow_instance_id FROM pragati.proposal WHERE proposal_id = $1`, [req.params.id]);
+  const params = [req.params.id];
+  const where = scopeFilter(user, params);
+  const proposal = await c.query(
+    `SELECT p.workflow_instance_id FROM pragati.proposal p WHERE p.proposal_id = $1 AND ${where}`,
+    params,
+  );
   if (!proposal.rows[0]) {
     const err = new Error("initiative_not_found");
     err.status = 404;
@@ -357,14 +387,16 @@ router.get("/dnt/initiatives/:id/actions", handleTx(async (c, req) => {
 
 router.post("/dnt/initiatives/:id/actions", handleTx(async (c, req) => {
   const user = req.session.user;
+  const params = [req.params.id];
+  const where = scopeFilter(user, params);
   const proposal = await c.query(
     `SELECT p.workflow_instance_id, wd.workflow_code, st.stage_code
      FROM pragati.proposal p
      JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
      JOIN wf.workflow_definition wd ON wd.workflow_id = wi.workflow_id
      LEFT JOIN wf.workflow_stage st ON st.stage_id = wi.current_stage_id
-     WHERE p.proposal_id = $1`,
-    [req.params.id],
+     WHERE p.proposal_id = $1 AND ${where}`,
+    params,
   );
   if (!proposal.rows[0]) {
     const err = new Error("initiative_not_found");
