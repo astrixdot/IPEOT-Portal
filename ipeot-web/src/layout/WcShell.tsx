@@ -6,6 +6,8 @@ import {
   Bell,
   BookOpen,
   ChevronDown,
+  ChevronsLeft,
+  ChevronsRight,
   FilePlus2,
   FileUp,
   History,
@@ -22,6 +24,7 @@ import { api } from "../api";
 import { useSession } from "../auth";
 import { cx, initials } from "../lib/format";
 import { Count, IpeotLogo, OngcLogo, RigSkyline, fmtDate, useWcContext } from "../pages/wc/wcui";
+import { InstituteSwitch } from "./InstituteSwitch";
 
 type NavItem = { to: string; label: string; icon: typeof Bell; end?: boolean; perm: string[]; badge?: () => string | number | null; divider?: boolean };
 
@@ -36,6 +39,7 @@ export function WcShell() {
   const queryClient = useQueryClient();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("pragati-side-collapsed") === "1");
   const [helpOpen, setHelpOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -78,6 +82,13 @@ export function WcShell() {
     { to: "/wc/handover", label: "Handover of Charge", icon: ArrowLeftRight, perm: ["HANDOVER_INITIATE"] },
   ].filter((item) => item.perm.some((p) => perms.has(p)));
 
+  function toggleNav() {
+    setCollapsed((value) => {
+      localStorage.setItem("pragati-side-collapsed", value ? "0" : "1");
+      return !value;
+    });
+  }
+
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
     queryClient.clear();
@@ -94,13 +105,13 @@ export function WcShell() {
 
   const closeLabel = cycle ? fmtDate(cycle.submission_close_at) : null;
 
-  const sidebar = (
-    <nav aria-label="Work centre navigation" className="relative flex h-full flex-col overflow-x-hidden overflow-y-auto px-3 pt-4 pb-0 scroll-thin">
-      <p className="mx-1 mb-3 text-[11px] leading-snug text-wc-ink2">
+  const sidebar = (rail: boolean) => (
+    <nav aria-label="Work centre navigation" className={cx("relative flex h-full flex-col overflow-x-hidden overflow-y-auto pt-4 pb-0 scroll-thin", rail ? "px-2" : "px-3")}>
+      <p className={cx("mx-1 mb-3 text-[11px] leading-snug text-wc-ink2", rail && "sr-only")}>
         <b className="tracking-[0.12em] text-wc-ink">PRAGATI</b> · IPEOT · ONGC, Panvel
         <span className="block text-wc-ink3">Project Approval, Governance, Allocation, Tracking & Implementation</span>
       </p>
-      <div className="mx-1 mb-4 rounded-[14px] border border-[#f1dc9c] bg-white/70 px-3.5 py-3 shadow-[0_1px_2px_rgb(150_100_20/0.06)]">
+      <div className={cx("mx-1 mb-4 rounded-[14px] border border-[#f1dc9c] bg-white/70 px-3.5 py-3 shadow-[0_1px_2px_rgb(150_100_20/0.06)]", rail && "hidden")}>
         <p className="text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">Work centre</p>
         <p className="mt-0.5 text-[15px] font-bold text-wc-ink">{wc?.work_centre_name || "—"}</p>
         <p className="text-[12px] text-wc-ink2">{wcType} coordinator</p>
@@ -114,16 +125,18 @@ export function WcShell() {
               <NavLink
                 to={item.to}
                 end={item.end}
+                title={item.label}
                 className={({ isActive }) =>
                   cx(
-                    "flex items-center gap-3 rounded-[12px] px-3 py-2.5 text-[13.5px] no-underline transition",
+                    "relative flex items-center gap-3 rounded-[12px] py-2.5 text-[13.5px] no-underline transition",
+                    rail ? "justify-center px-2" : "px-3",
                     isActive ? "bg-wc-yellow font-semibold text-wc-ink shadow-[0_4px_14px_-8px_rgb(200_150_30/0.8)]" : "text-wc-ink2 hover:bg-white/60",
                   )
                 }
               >
                 <Icon className="size-[18px] shrink-0 text-[#6b5320]" strokeWidth={1.8} />
-                <span className="flex-1 whitespace-nowrap">{item.label}</span>
-                {badge ? (
+                {rail ? <span className="sr-only">{item.label}</span> : <span className="flex-1 whitespace-nowrap">{item.label}</span>}
+                {!rail && badge ? (
                   typeof badge === "number" ? (
                     <Count n={badge} />
                   ) : (
@@ -137,13 +150,14 @@ export function WcShell() {
                     </span>
                   )
                 ) : null}
+                {rail && badge ? <i className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-wc-gold" /> : null}
               </NavLink>
-              {item.divider ? <hr className="mx-3 my-2 border-0 border-t border-[#f0d995]" /> : null}
+              {item.divider ? <hr className={cx("my-2 border-0 border-t border-[#f0d995]", rail ? "mx-1" : "mx-3")} /> : null}
             </li>
           );
         })}
       </ul>
-      {cycle ? (
+      {!rail && cycle ? (
         <div className={cx("mx-1 mt-5 rounded-[14px] border px-3.5 py-3", cycle.is_open ? "border-[#f3cf62] bg-wc-yellow-soft" : "border-wc-line bg-white/70")}>
           <p className="text-[12px] font-semibold text-wc-ink">
             AWP {cycle.fy_label} {cycle.is_open ? "closes" : "window closed"}
@@ -154,16 +168,21 @@ export function WcShell() {
           </p>
         </div>
       ) : null}
-      <div className="mx-1 mt-3 flex flex-col gap-1.5 text-[12px]">
-        <button type="button" onClick={() => setHelpOpen(true)} className="inline-flex items-center gap-2 text-left font-medium text-wc-gold hover:underline">
-          <BookOpen className="size-3.5" /> Help & user manual
+      <div className={cx("mx-1 mt-3 flex flex-col gap-1.5 text-[12px]", rail && "items-center")}>
+        <button type="button" onClick={() => setHelpOpen(true)} className={cx("inline-flex items-center gap-2 text-left font-medium text-wc-gold hover:underline", rail && "justify-center")} title="Help & user manual">
+          <BookOpen className="size-3.5" /> {rail ? <span className="sr-only">Help & user manual</span> : "Help & user manual"}
         </button>
-        <span className="inline-flex items-center gap-2 text-wc-ink3">
-          <ShieldCheck className="size-3.5" /> Signed in via ONGC SSO · 2FA
-        </span>
+        {rail ? null : (
+          <span className="inline-flex items-center gap-2 text-wc-ink3">
+            <ShieldCheck className="size-3.5" /> Signed in via ONGC SSO · 2FA
+          </span>
+        )}
       </div>
       <div className="min-h-[24px] flex-1" />
-      <RigSkyline className="pointer-events-none -mx-3 mt-2 w-[calc(100%+24px)]" />
+      <button type="button" onClick={toggleNav} className={cx("mx-1 mb-2 hidden items-center gap-2 rounded-[12px] px-3 py-2 text-[12.5px] font-semibold text-wc-ink2 hover:bg-white/70 lg:inline-flex", rail && "justify-center px-0")} aria-label={rail ? "Expand navigation" : "Collapse navigation"}>
+        {rail ? <ChevronsRight className="size-4" /> : <><ChevronsLeft className="size-4" /> Collapse</>}
+      </button>
+      {rail ? null : <RigSkyline className="pointer-events-none -mx-3 mt-2 w-[calc(100%+24px)]" />}
     </nav>
   );
 
@@ -185,6 +204,7 @@ export function WcShell() {
             <p className="text-[19px] font-bold tracking-[0.12em] text-wc-ink">PRAGATI</p>
             <p className="text-[11.5px] font-medium text-wc-ink2">IPEOT - ONGC</p>
           </div>
+          <InstituteSwitch />
         </div>
         <form onSubmit={search} className="mx-auto hidden max-w-[460px] min-w-[200px] flex-1 md:block">
           <label className="flex h-10 items-center gap-2.5 rounded-full border border-[#f3e2b0] bg-white/95 px-4 shadow-[0_2px_10px_-6px_rgb(150_100_20/0.5)]">
@@ -267,7 +287,7 @@ export function WcShell() {
       </header>
 
       <div className="flex min-h-0 flex-1 gap-0 px-0 pb-4 lg:gap-3 lg:pr-4">
-        <aside className="no-print sticky top-[64px] hidden h-[calc(100vh-64px-16px)] w-[264px] shrink-0 lg:block">{sidebar}</aside>
+        <aside className={cx("no-print sticky top-[64px] hidden h-[calc(100vh-64px-16px)] shrink-0 transition-[width] duration-200 lg:block", collapsed ? "w-[76px]" : "w-[264px]")}>{sidebar(collapsed)}</aside>
         {navOpen ? (
           <div className="fixed inset-0 z-50 lg:hidden">
             <button type="button" className="absolute inset-0 bg-[#3a2a05]/30" onClick={() => setNavOpen(false)} aria-label="Close navigation" />
@@ -275,7 +295,7 @@ export function WcShell() {
               <button type="button" className="absolute top-3 right-3 z-10 grid size-8 place-items-center rounded-lg text-wc-ink" onClick={() => setNavOpen(false)} aria-label="Close">
                 <X className="size-5" />
               </button>
-              {sidebar}
+              {sidebar(false)}
             </aside>
           </div>
         ) : null}

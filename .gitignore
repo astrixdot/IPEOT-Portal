@@ -2,6 +2,8 @@ node_modules/
 dist/
 .env
 env/ipeot.env
+backups/
+scripts/dnt-demo-users.sql
 *.log
 .DS_Store
 ~$*

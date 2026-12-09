@@ -22,6 +22,8 @@ export function LoginPage() {
   const [otp, setOtp] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [institutes, setInstitutes] = useState<Array<{ instituteId: number; instituteCode: string; instituteName: string }>>([]);
+  const [instituteId, setInstituteId] = useState<number | null>(null);
 
   if (session.data?.user) return <Navigate to="/" replace />;
 
@@ -30,7 +32,15 @@ export function LoginPage() {
     setPending(true);
     setError("");
     try {
-      await api("/api/auth/login", { method: "POST", body: JSON.stringify({ cpf, password }) });
+      const result = await api<{ user?: { id: number }; chooseInstitute?: boolean; institutes?: Array<{ instituteId: number; instituteCode: string; instituteName: string }> }>(
+        "/api/auth/login",
+        { method: "POST", body: JSON.stringify({ cpf, password, instituteId }) },
+      );
+      if (result.chooseInstitute) {
+        setInstitutes(result.institutes || []);
+        setStep(3);
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: ["me"] });
     } catch (err) {
       setError(errorText(err));
@@ -134,6 +144,45 @@ export function LoginPage() {
               </button>
               <button type="button" className="self-start text-[13px] font-semibold text-wc-gold hover:underline" onClick={() => setStep(0)}>
                 ← Change: Asset / Institute
+              </button>
+            </form>
+          ) : null}
+
+          {step === 3 ? (
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!instituteId) {
+                  setError("Choose an institute.");
+                  return;
+                }
+                void onSubmit(event);
+              }}
+            >
+              <div>
+                <h2 className="text-[26px] font-semibold tracking-tight text-wc-ink">Choose institute</h2>
+                <p className="mt-1.5 text-[13.5px] text-wc-ink3">This CPF belongs to more than one institute.</p>
+              </div>
+              {error ? <Banner tone="red">{error}</Banner> : null}
+              <div className="flex flex-col gap-2">
+                {institutes.map((item) => (
+                  <button
+                    key={item.instituteId}
+                    type="button"
+                    onClick={() => setInstituteId(item.instituteId)}
+                    className={cx(
+                      "rounded-[14px] border px-4 py-3 text-left",
+                      instituteId === item.instituteId ? "border-wc-gold bg-wc-yellow-soft" : "border-wc-line bg-white",
+                    )}
+                  >
+                    <span className="block text-[14px] font-semibold text-wc-ink">{item.instituteName}</span>
+                    <span className="text-[12px] text-wc-ink2">{item.instituteCode}</span>
+                  </button>
+                ))}
+              </div>
+              <button type="submit" disabled={pending || !instituteId} className={cx(btnClass("primary"), "h-11")}>
+                {pending ? "Signing in…" : "Continue"}
               </button>
             </form>
           ) : null}

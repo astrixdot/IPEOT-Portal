@@ -56,6 +56,11 @@ const labels: Record<string, string> = {
   not_published: "The AWP has not been published yet.",
   tac_items_required: "Record a TAC outcome for every study still on the agenda.",
   invalid_kind: "Choose asset, plant, service, or institute.",
+  not_a_member: "That institute is not assigned to this CPF.",
+  institute_required: "Choose an institute.",
+  stage_changed: "This case moved on while you were working. The page has been reloaded.",
+  already_claimed: "Another official has already claimed this review.",
+  already_decided: "This agenda line already has a decision.",
 };
 
 export function errorText(err: unknown) {

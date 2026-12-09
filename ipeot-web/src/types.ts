@@ -16,6 +16,15 @@ export type SessionUser = {
   departmentId: number | null;
   workCentreId: number | null;
   instituteId?: number | null;
+  instituteCode?: string | null;
+  instituteName?: string | null;
+  mustChooseInstitute?: boolean;
+  memberships?: Array<{
+    instituteId: number;
+    instituteCode: string;
+    instituteName: string;
+    isDefault: boolean;
+  }>;
   designation?: string | null;
   orgUnitName?: string | null;
   persona?: string | null;

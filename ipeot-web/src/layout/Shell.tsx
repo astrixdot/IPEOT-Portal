@@ -32,6 +32,7 @@ import {
 import { api } from "../api";
 import { can, isPccCoordinator, isWcCoordinator } from "../access";
 import { useSession } from "../auth";
+import { InstituteSwitch } from "./InstituteSwitch";
 import { useTheme } from "../lib/theme";
 import { cx } from "../lib/format";
 import { useMediaQuery } from "../lib/hooks";
@@ -290,6 +291,7 @@ export function Shell() {
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm text-ink-3">Institute of Production Engineering & Ocean Technology</p>
           </div>
+          <InstituteSwitch tone="plain" />
           <button type="button" onClick={toggle} className="rounded-lg p-2 text-ink-2 hover:bg-surface-2" aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
             {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
           </button>
