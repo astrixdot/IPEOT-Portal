@@ -33,6 +33,12 @@ import { PccProposalDetail } from "./pages/pcc/PccProposalDetail";
 import { PccNotifications } from "./pages/pcc/PccNotifications";
 import { PccAudit } from "./pages/pcc/PccAudit";
 import { PccTac, PccReports, PccKnowledge } from "./pages/pcc/PccStubs";
+import { DntShell } from "./pages/dnt/DntShell";
+import {
+  ApprovalsPage, AssessPage, AssignPage, BaselinePage, ChangePage, ChangesPage, CisPage, CisoPage,
+  ClarificationsPage, DashboardPage as DntDashboardPage, DgcPage, EscalationsPage, ExecutionPage,
+  InitiativePage, MeetingDetailPage, MeetingsPage, MinePage, PortfolioPage, RegisterPage, ScrutinyPage,
+} from "./pages/dnt/pages";
 
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
@@ -69,6 +75,31 @@ const router = createBrowserRouter([
           { path: "wc/access", element: <WcAccess /> },
           { path: "wc/handover", element: <WcHandover /> },
           { path: "wc/proposals/:id", element: <WcProposalDetail /> },
+        ],
+      },
+      {
+        element: <DntShell />,
+        children: [
+          { path: "dnt", element: <RegisterPage /> },
+          { path: "dnt/mine", element: <MinePage /> },
+          { path: "dnt/baseline", element: <BaselinePage /> },
+          { path: "dnt/changes", element: <ChangesPage /> },
+          { path: "dnt/scrutiny", element: <ScrutinyPage /> },
+          { path: "dnt/assign", element: <AssignPage /> },
+          { path: "dnt/meetings", element: <MeetingsPage /> },
+          { path: "dnt/meetings/:id", element: <MeetingDetailPage /> },
+          { path: "dnt/portfolio", element: <PortfolioPage /> },
+          { path: "dnt/approvals", element: <ApprovalsPage /> },
+          { path: "dnt/escalations", element: <EscalationsPage /> },
+          { path: "dnt/dashboard", element: <DntDashboardPage /> },
+          { path: "dnt/assess", element: <AssessPage /> },
+          { path: "dnt/clarifications", element: <ClarificationsPage /> },
+          { path: "dnt/execution", element: <ExecutionPage /> },
+          { path: "dnt/change", element: <ChangePage /> },
+          { path: "dnt/cis", element: <CisPage /> },
+          { path: "dnt/ciso", element: <CisoPage /> },
+          { path: "dnt/dgc", element: <DgcPage /> },
+          { path: "dnt/initiatives/:id", element: <InitiativePage /> },
         ],
       },
       {
