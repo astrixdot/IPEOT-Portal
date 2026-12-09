@@ -8,6 +8,7 @@ import { sendError } from "../http.js";
 import { loadForm, loadProposalSections, recordProposalSubmission, saveProposalSections } from "../proposal-sections.js";
 import { buildPptx, parsePptx, PROJECT_FIELDS } from "../pptx.js";
 import { makePdf } from "../pdf.js";
+import { keepIssuedNumbers, periodFromCycleFinancialYear } from "../document-numbers.js";
 
 const router = Router();
 const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "assets");
@@ -727,19 +728,29 @@ router.post(
     if (!req.body?.endorsed) throw fail(400, "Confirm the L-2 / L-1 endorsement before submitting", "endorsement_required");
     const { cycle, submission } = await ensureSubmission(c, user, { requireOpen: false });
     const ready = await c.query(
-      `SELECT proposal_id, current_version_id, proposal_no, acknowledgement_no FROM pragati.proposal
+      `SELECT proposal_id, current_version_id, proposal_no, acknowledgement_no, status FROM pragati.proposal
        WHERE submission_id = $1 AND validated_at IS NOT NULL
          AND (status = 'RETURNED' OR (status = 'DRAFT' AND $2))
        ORDER BY proposal_id`,
       [submission.submission_id, Boolean(cycle.is_open)],
     );
     if (ready.rows.length === 0) throw fail(400, "No validated projects to submit. Use “Validate & add to submission” first.", "nothing_to_submit");
-    const periodQ = await c.query(`SELECT COALESCE(core.period_key($2), core.current_period_key($1)) AS period`, [iid, cycle.fy_label]);
-    const period = periodQ.rows[0].period;
+    const fy = await c.query(
+      `SELECT fy.fy_label
+       FROM pragati.awp_cycle cy
+       JOIN master.financial_year fy ON fy.fy_id = cy.fy_id
+       WHERE cy.cycle_id = $1`,
+      [cycle.cycle_id],
+    );
+    const period = periodFromCycleFinancialYear(fy.rows[0]?.fy_label);
     const numbers = [];
     for (const row of ready.rows) {
-      const proposalNo = row.proposal_no || (await c.query(`SELECT core.next_document_no($1,'AWP',$2) AS n`, [iid, period])).rows[0].n;
-      const ackNo = row.acknowledgement_no || (await c.query(`SELECT core.next_document_no($1,'ACK',$2) AS n`, [iid, period])).rows[0].n;
+      let proposalNo = row.proposal_no;
+      let ackNo = row.acknowledgement_no;
+      if (!keepIssuedNumbers(row.status, proposalNo, ackNo)) {
+        proposalNo = (await c.query(`SELECT core.next_document_no($1,'AWP',$2) AS n`, [iid, period])).rows[0].n;
+        ackNo = (await c.query(`SELECT core.next_document_no($1,'ACK',$2) AS n`, [iid, period])).rows[0].n;
+      }
       await c.query(
         `UPDATE pragati.proposal SET status = 'SUBMITTED', proposal_no = $1, acknowledgement_no = $2,
            first_submitted_at = COALESCE(first_submitted_at, now()), last_submitted_at = now(), updated_at = now()
@@ -1229,17 +1240,27 @@ router.get(
 async function submitUnscheduled(c, user, proposalId) {
   const iid = instituteId(user);
   const workCentreId = wcId(user);
-  const seq = await c.query(
-    `SELECT core.next_document_no($1, 'UNS', core.current_period_key($1)) AS proposal_no,
-            core.next_document_no($1, 'ACK', core.current_period_key($1)) AS acknowledgement_no`,
-    [iid],
+  const current = await c.query(
+    `SELECT status, proposal_no, acknowledgement_no FROM pragati.proposal WHERE proposal_id = $1`,
+    [proposalId],
   );
-  const proposalNo = seq.rows[0].proposal_no;
+  const row = current.rows[0];
+  let proposalNo = row.proposal_no;
+  let acknowledgementNo = row.acknowledgement_no;
+  if (!keepIssuedNumbers(row.status, proposalNo, acknowledgementNo)) {
+    const seq = await c.query(
+      `SELECT core.next_document_no($1, 'UNS', core.current_period_key($1)) AS proposal_no,
+              core.next_document_no($1, 'ACK', core.current_period_key($1)) AS acknowledgement_no`,
+      [iid],
+    );
+    proposalNo = seq.rows[0].proposal_no;
+    acknowledgementNo = seq.rows[0].acknowledgement_no;
+  }
   const v = await c.query(
-    `UPDATE pragati.proposal SET status = 'SUBMITTED', proposal_no = COALESCE(proposal_no, $1), acknowledgement_no = COALESCE(acknowledgement_no, $2),
+    `UPDATE pragati.proposal SET status = 'SUBMITTED', proposal_no = $1, acknowledgement_no = $2,
        first_submitted_at = COALESCE(first_submitted_at, now()), last_submitted_at = now(), updated_at = now()
      WHERE proposal_id = $3 RETURNING current_version_id, proposal_no`,
-    [proposalNo, seq.rows[0].acknowledgement_no, proposalId],
+    [proposalNo, acknowledgementNo, proposalId],
   );
   const versionId = v.rows[0].current_version_id;
   await c.query(`UPDATE pragati.proposal_version SET is_submitted = true, submitted_at = now() WHERE version_id = $1`, [versionId]);
