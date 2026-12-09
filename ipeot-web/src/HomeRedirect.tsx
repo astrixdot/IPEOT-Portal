@@ -6,6 +6,7 @@ export function HomeRedirect() {
   const session = useSession();
   const user = session.data?.user;
   if (!user) return <Navigate to="/login" replace />;
+  if (!user.roles?.length) return <Navigate to="/no-role" replace />;
   const dntPermissions = ["DNT_SUBMIT", "DNT_SCRUTINY", "DNT_PORTFOLIO_READ", "CIS_REVIEW", "CISO_REVIEW", "DGC_DECIDE", "CD_APPROVE", "REVIEW_REQUEST"];
   if (user.instituteCode === "DNT" || dntPermissions.some((permission) => user.permissions.includes(permission))) return <Navigate to="/dnt" replace />;
   if (isPccCoordinator(user)) return <Navigate to="/pcc" replace />;

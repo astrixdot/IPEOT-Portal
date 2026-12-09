@@ -1,6 +1,7 @@
 import { RouterProvider, createBrowserRouter } from "react-router";
 import { RequireAuth } from "./RequireAuth";
 import { HomeRedirect } from "./HomeRedirect";
+import { NoRolePage } from "./pages/NoRolePage";
 import { Shell } from "./layout/Shell";
 import { PccShell } from "./layout/PccShell";
 import { WcShell } from "./layout/WcShell";
@@ -50,6 +51,7 @@ const router = createBrowserRouter([
         element: <Shell />,
         children: [
           { index: true, element: <HomeRedirect /> },
+          { path: "no-role", element: <NoRolePage /> },
           { path: "dashboard", element: <DashboardPage /> },
           { path: "lims", element: <LimsDashboard /> },
           { path: "awp", element: <AwpPage /> },

@@ -218,9 +218,12 @@ export function MeetingDetailPage() {
 }
 
 export function DgcPage() {
+  const queryClient = useQueryClient();
   const [tab, setTab] = useState<"agenda" | "execution">("agenda");
+  const [meetingId, setMeetingId] = useState<number | null>(null);
   const meetings = useQuery({ queryKey: ["dnt-meetings"], queryFn: () => api<{ meetings: { meeting_id: number; meeting_no: string; status: string }[] }>(`${API}/dnt/meetings`) });
-  const frozen = (meetings.data?.meetings || []).find((meeting) => meeting.status === "FROZEN") || meetings.data?.meetings?.[0];
+  const frozenMeetings = (meetings.data?.meetings || []).filter((meeting) => meeting.status === "FROZEN");
+  const frozen = frozenMeetings.find((meeting) => meeting.meeting_id === meetingId) || frozenMeetings[0];
   const meeting = useQuery({
     enabled: Boolean(frozen),
     queryKey: ["dnt-meeting", frozen?.meeting_id],
@@ -236,6 +239,7 @@ export function DgcPage() {
         body: JSON.stringify({ decision, remarks }),
       });
       setMessage("Decision recorded.");
+      await queryClient.invalidateQueries({ queryKey: ["dnt-meeting", frozen?.meeting_id] });
     } catch (err) {
       setMessage(err instanceof ApiError && err.code === "stage_changed" ? errorText(err) : errorText(err));
     }
@@ -243,6 +247,11 @@ export function DgcPage() {
   return (
     <section>
       <h1 className="text-2xl font-bold text-wc-ink">DGC meeting</h1>
+      <label className="mt-3 grid max-w-md gap-1 text-sm font-semibold text-wc-ink">Meeting
+        <select aria-label="Meeting" className="h-10 rounded-lg border border-wc-line px-2" value={frozen?.meeting_id ?? ""} onChange={(event) => setMeetingId(Number(event.target.value))}>
+          {frozenMeetings.map((item) => <option key={item.meeting_id} value={item.meeting_id}>{item.meeting_no}</option>)}
+        </select>
+      </label>
       <div className="mt-3 flex gap-2">
         <button type="button" className="rounded-full bg-white px-3 py-1 text-sm font-semibold" onClick={() => setTab("agenda")}>Frozen agenda</button>
         <button type="button" className="rounded-full bg-white px-3 py-1 text-sm font-semibold" onClick={() => setTab("execution")}>In execution</button>
@@ -258,10 +267,10 @@ export function DgcPage() {
       ) : (
         <ul className="mt-4 grid gap-2">
           {!portfolio.data?.portfolio?.length ? <li className="text-sm text-wc-ink2">No project is in execution.</li> : null}
-          {(portfolio.data?.portfolio || []).map((row, index) => (
+          {(portfolio.data?.portfolio || []).filter((row) => ["EXECUTION", "UAT", "DEPLOYMENT"].includes(String(row.workflow_stage))).map((row, index) => (
             <li key={index} className="rounded-2xl border border-wc-line bg-white px-4 py-3 text-sm">
               <b>{String(row.di_number || "—")}</b> {String(row.title || "")}
-              <span className="block text-wc-ink2">Baseline {String(row.planned_end || "—")} · forecast {String(row.forecast_end || "—")} · slippage {String(row.cumulative_delay_days ?? "—")} · open changes {String(row.open_change_requests ?? 0)}</span>
+              <span className="block text-wc-ink2">Baseline {String(row.planned_end || "—")} · forecast {String(row.forecast_end || "—")} · slippage <span className={Number(row.cumulative_delay_days) > 30 ? "font-bold text-[#9b2c2c]" : ""}>{String(row.cumulative_delay_days ?? "—")}</span> · open changes {String(row.open_change_requests ?? 0)}</span>
             </li>
           ))}
         </ul>
@@ -466,7 +475,9 @@ export function InitiativePage() {
     setNotice("Indicative plan saved.");
     await queryClient.invalidateQueries({ queryKey: ["dnt-initiative", id] });
   }
+  if (query.isError) return <p role="alert" className="text-sm text-wc-ink">{errorText(query.error)}</p>;
   if (!data) return <p className="text-sm text-wc-ink2">Loading the initiative…</p>;
+  const openPreliminary = (data.reviews || []).filter((review) => review.phase === "PRELIM" && (review.status === "REQUESTED" || review.status === "IN_PROGRESS"));
   return (
     <section className="grid gap-4">
       <header>
@@ -521,7 +532,14 @@ export function InitiativePage() {
             </select>
           </label>
         ) : null}
-        <ActionBar actions={allowed} notice={notice} onAct={(action, remarks, key) => void act(action, remarks, key)} />
+        {data.stage_code === "VERTICAL_ASSESS" ? (
+          <p role="status" className="mt-2 text-sm text-wc-ink">
+            {openPreliminary.length
+              ? `Gate blocked. Still open: ${openPreliminary.map((review) => `${review.review_type} ${review.status}`).join(", ")}.`
+              : "Gate passed. Send to DGC is enabled."}
+          </p>
+        ) : null}
+        <ActionBar actions={allowed} disabledCodes={openPreliminary.length ? ["SEND_TO_DGC"] : []} notice={notice} onAct={(action, remarks, key) => void act(action, remarks, key)} />
       </section>
       <section className="grid gap-3 md:grid-cols-2">
         <div className="rounded-2xl border border-wc-line bg-white p-4">
@@ -536,7 +554,7 @@ export function InitiativePage() {
       <section className="rounded-2xl border border-wc-line bg-white p-4">
         <h2 className="font-bold">Reviews</h2>
         <ul className="mt-2 text-sm">
-          {data.reviews.map((review) => <li key={review.review_id}>{review.restricted ? `${review.review_type} restricted` : `${review.review_type} ${review.status} ${review.findings || ""}`}</li>)}
+          {data.reviews.map((review) => <li key={review.review_id}>{review.restricted ? `${review.review_type} restricted — locked` : `${review.review_type} ${review.status} ${review.findings || ""}`}</li>)}
         </ul>
       </section>
       <section className="rounded-2xl border border-wc-line bg-white p-4">
@@ -545,7 +563,7 @@ export function InitiativePage() {
       </section>
       <section className="rounded-2xl border border-wc-line bg-white p-4">
         <h2 className="font-bold">Documents</h2>
-        <ul className="mt-2 text-sm">{data.documents.map((doc) => <li key={doc.document_id}>{doc.restricted ? "Restricted" : doc.title}</li>)}</ul>
+        <ul className="mt-2 text-sm">{data.documents.map((doc) => <li key={doc.document_id}>{doc.restricted ? "Restricted — locked. No file can be downloaded." : doc.title}</li>)}</ul>
       </section>
       <section className="rounded-2xl border border-wc-line bg-white p-4">
         <h2 className="font-bold">Timeline</h2>

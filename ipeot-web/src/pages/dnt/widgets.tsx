@@ -67,6 +67,7 @@ export type AgendaLine = {
 export function DecisionPanel({ line, onDecide }: { line: AgendaLine; onDecide: (decision: string, remarks: string) => void }) {
   const [decision, setDecision] = useState("CLEARED");
   const [remarks, setRemarks] = useState("");
+  const [refusal, setRefusal] = useState<string | null>(null);
   const locked = Boolean(line.decision);
   return (
     <article className="rounded-2xl border border-wc-line bg-white p-4">
@@ -76,7 +77,16 @@ export function DecisionPanel({ line, onDecide }: { line: AgendaLine; onDecide: 
       </header>
       <p className="mt-1 text-sm text-wc-ink2">Indicative end {line.planned_end || "—"}. CIS {line.cis_status || "not requested"}. CISO {line.ciso_status || "not requested"}.</p>
       {locked ? <p className="mt-3 text-sm font-semibold text-wc-ink">Recorded: {line.decision}</p> : (
-        <form className="mt-3 grid gap-2" onSubmit={(event) => { event.preventDefault(); onDecide(decision, remarks); }}>
+        <form className="mt-3 grid gap-2" onSubmit={(event) => {
+          event.preventDefault();
+          if (decision !== "CLEARED" && !remarks.trim()) {
+            setRefusal("Remarks are required for this decision.");
+            onDecide(decision, "");
+            return;
+          }
+          setRefusal(null);
+          onDecide(decision, remarks);
+        }}>
           <select aria-label="Decision" className="h-10 rounded-lg border border-wc-line px-2" value={decision} onChange={(event) => setDecision(event.target.value)}>
             <option>CLEARED</option>
             <option>CLARIFICATION_SOUGHT</option>
@@ -84,6 +94,7 @@ export function DecisionPanel({ line, onDecide }: { line: AgendaLine; onDecide: 
             <option>REJECTED</option>
           </select>
           <textarea aria-label="Decision remarks" className="min-h-16 rounded-lg border border-wc-line px-2 py-2" placeholder={decision === "CLEARED" ? "Remarks are optional for clearance" : "Remarks are required"} value={remarks} onChange={(event) => setRemarks(event.target.value)} />
+          {refusal ? <p role="alert" className="text-sm font-semibold text-[#9b2c2c]">{refusal}</p> : null}
           <button className="h-10 rounded-lg bg-wc-gold px-3 font-semibold text-white" type="submit">Record decision</button>
         </form>
       )}
@@ -123,7 +134,7 @@ export function ChangeRequestForm({
       <label className="grid gap-1 text-sm font-semibold text-wc-ink">Reason
         <textarea aria-label="Change reason" className="min-h-20 rounded-lg border border-wc-line px-2 py-2" value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>
-      <p className="text-sm text-wc-ink" data-testid="change-route">{days == null ? "Enter a date to see the route." : `${days} cumulative days. This will go to ${destination} before it is agreed.`}</p>
+      <p className="text-sm text-wc-ink" data-testid="change-route">{days == null ? "Enter a date to see the route." : destination === "Work centre" ? `${days} cumulative days, within tolerance. The work centre can agree this.` : `${days} cumulative days. This goes to Chief Digital before it is agreed.`}</p>
       <button className="h-10 rounded-lg bg-wc-gold px-3 font-semibold text-white" type="submit">Raise change</button>
     </form>
   );
@@ -134,10 +145,12 @@ export type AllowedAction = { actionCode: string; remarksMandatory: boolean; per
 export function ActionBar({
   actions,
   notice,
+  disabledCodes = [],
   onAct,
 }: {
   actions: AllowedAction[];
   notice?: string | null;
+  disabledCodes?: string[];
   onAct: (action: AllowedAction, remarks: string, key: string) => void;
 }) {
   const [remarks, setRemarks] = useState("");
@@ -149,7 +162,7 @@ export function ActionBar({
       </label>
       <div className="flex flex-wrap gap-2">
         {actions.map((action) => (
-          <button key={action.actionCode} className="h-10 rounded-lg bg-wc-gold px-3 text-sm font-semibold text-white" type="button" onClick={() => onAct(action, remarks, crypto.randomUUID())}>
+          <button key={action.actionCode} className="h-10 rounded-lg bg-wc-gold px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40" type="button" disabled={disabledCodes.includes(action.actionCode)} onClick={() => onAct(action, remarks, crypto.randomUUID())}>
             {action.actionCode.replaceAll("_", " ")}
           </button>
         ))}
