@@ -1,11 +1,13 @@
 export class ApiError extends Error {
   status: number;
   code: string;
+  detail?: string;
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, detail?: string) {
     super(code);
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -57,8 +59,24 @@ const labels: Record<string, string> = {
 };
 
 export function errorText(err: unknown) {
-  if (err instanceof ApiError) return labels[err.code] || "The request could not be completed.";
+  if (err instanceof ApiError) {
+    if (labels[err.code]) return labels[err.code];
+    if (err.detail && err.detail !== err.code && err.status < 500) return err.detail;
+    return "The request could not be completed.";
+  }
   return "The request could not be completed.";
+}
+
+export async function uploadFile(path: string, file: File): Promise<{ documentId: number; fileName: string; size: number }> {
+  const res = await fetch(path, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
+    body: file,
+  });
+  const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+  if (!res.ok) throw new ApiError(res.status, body.error || "request_failed", body.message);
+  return body as { documentId: number; fileName: string; size: number };
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -71,7 +89,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   if (res.status === 204) return undefined as T;
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new ApiError(res.status, body.error || "request_failed");
+  const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+  if (!res.ok) throw new ApiError(res.status, body.error || "request_failed", body.message);
   return body as T;
 }

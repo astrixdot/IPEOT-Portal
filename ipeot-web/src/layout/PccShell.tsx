@@ -1,52 +1,60 @@
-import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Bell,
+  BookOpen,
+  Building2,
+  CalendarRange,
+  ChevronDown,
+  ClipboardList,
+  FileBarChart,
+  FolderKanban,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  ScrollText,
+  Search,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  Stamp,
+  X,
+} from "lucide-react";
 import { api } from "../api";
 import { useSession } from "../auth";
+import { cx, initials } from "../lib/format";
+import { Count, RigSkyline } from "../pages/wc/wcui";
 
-const NAV = [
-  { to: "/pcc", label: "Dashboard", end: true, badgeKey: null as null | "inbox" | "actions" },
-  { to: "/pcc/inbox", label: "Project Center", badgeKey: "inbox" as const },
-  { to: "/pcc/actions", label: "Actions taken", badgeKey: "actions" as const, divider: true },
-  { to: "/pcc/cycles", label: "AWP Cycles" },
-  { to: "/pcc/tac", label: "TAC" },
-  { to: "/pcc/reports", label: "Reports & Closure", divider: true },
-  { to: "/pcc/mis", label: "MIS" },
-  { to: "/pcc/knowledge", label: "Knowledge & AI", divider: true },
-  { to: "/pcc/work-centres", label: "Work Centres" },
-  { to: "/pcc/notifications", label: "Notifications" },
-  { to: "/pcc/audit", label: "Audit Trail" },
+type BadgeKey = "inbox" | "actions";
+type NavItem = { to: string; label: string; icon: typeof Bell; end?: boolean; badgeKey?: BadgeKey; divider?: boolean };
+
+const NAV: NavItem[] = [
+  { to: "/pcc", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/pcc/inbox", label: "Project Center", icon: FolderKanban, badgeKey: "inbox" },
+  { to: "/pcc/actions", label: "Actions taken", icon: Stamp, badgeKey: "actions", divider: true },
+  { to: "/pcc/cycles", label: "AWP Cycles", icon: CalendarRange },
+  { to: "/pcc/tac", label: "TAC", icon: ClipboardList },
+  { to: "/pcc/reports", label: "Reports & Closure", icon: FileBarChart, divider: true },
+  { to: "/pcc/mis", label: "MIS", icon: ScrollText },
+  { to: "/pcc/knowledge", label: "Knowledge & AI", icon: Sparkles, divider: true },
+  { to: "/pcc/work-centres", label: "Work Centres", icon: Building2 },
+  { to: "/pcc/notifications", label: "Notifications", icon: Bell },
+  { to: "/pcc/audit", label: "Audit Trail", icon: Shield },
 ];
-
-const THEMES = [
-  ["ongc", "ONGC Gold"],
-  ["sand", "Sand"],
-  ["forest", "Forest"],
-  ["slate", "Slate"],
-  ["oxblood", "Oxblood"],
-  ["blush", "Burgundy Light"],
-  ["maroon", "Maroon & Gold"],
-  ["rose", "Wine & Rosewood"],
-  ["plum", "Plum"],
-  ["garnet", "Garnet & Charcoal"],
-  ["teal", "Teal"],
-  ["navy", "Navy"],
-  ["bright", "Bright yellow"],
-] as const;
-
-type ThemeId = (typeof THEMES)[number][0];
-
-function applyTheme(next: ThemeId) {
-  document.documentElement.dataset.theme = next;
-  localStorage.setItem("pragati-theme", next);
-}
 
 export function PccShell() {
   const session = useSession();
   const user = session.data?.user;
   const navigate = useNavigate();
-  const [theme, setTheme] = useState<ThemeId>((document.documentElement.dataset.theme as ThemeId) || "blush");
+  const location = useLocation();
   const queryClient = useQueryClient();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const menuRef = useRef<HTMLDivElement>(null);
   const dash = useQuery({
     queryKey: ["pcc-dashboard"],
     queryFn: () =>
@@ -56,104 +64,245 @@ export function PccShell() {
       }>("/api/crud/v1/pcc/dashboard"),
   });
 
+  useEffect(() => {
+    setNavOpen(false);
+    setMenuOpen(false);
+    setAiOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [menuOpen]);
+
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
     queryClient.clear();
     navigate("/login", { replace: true });
   }
 
-  const badges: Record<string, number> = {
+  function search(e: FormEvent) {
+    e.preventDefault();
+    const term = q.trim();
+    if (!term) return;
+    navigate(`/pcc/mis?q=${encodeURIComponent(term)}`);
+  }
+
+  const badges: Record<BadgeKey, number> = {
     inbox: dash.data?.counts.inbox || 0,
     actions: dash.data?.counts.actionsTotal || 0,
   };
-  const close = dash.data?.cycle?.submission_close_at
-    ? new Date(dash.data.cycle.submission_close_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
-    : "—";
+  const cycle = dash.data?.cycle;
+  const close = cycle?.submission_close_at
+    ? new Date(cycle.submission_close_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+    : null;
 
-  function chooseTheme(next: ThemeId) {
-    setTheme(next);
-    applyTheme(next);
-  }
-
-  return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--text)]" style={{ fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif" }}>
-      <header className="flex flex-wrap items-center gap-4 border-b border-[var(--border)] bg-[var(--surface)] px-7 py-3.5">
-        <div className="flex items-baseline">
-          <span className="text-[17px] font-bold tracking-[0.22em] text-[var(--primary)]">PRAGATI</span>
-          <small className="ml-2.5 text-xs font-medium tracking-normal text-[var(--text3)]">IPEOT · ONGC</small>
-        </div>
-        <input
-          className="mx-auto hidden h-10 max-w-[520px] min-w-[180px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 text-sm text-[var(--text)] outline-none placeholder:text-[var(--text3)] md:block"
-          placeholder="Search proposals, work centres…"
-        />
-        <div className="ml-auto flex items-center gap-[18px] text-sm">
-          <div className="flex max-w-full flex-wrap gap-1.5" role="group" aria-label="Palette">
-            {THEMES.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={theme === id}
-                onClick={() => chooseTheme(id)}
-                className={`rounded-full border px-3 py-1.5 text-xs ${
-                  theme === id
-                    ? "border-[var(--primary)] bg-[var(--primary)] font-semibold text-[var(--on-primary,#fff)]"
-                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--text2)]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <span className="font-medium text-[var(--accent)]">Ask AI</span>
-          <NavLink to="/pcc/notifications" className="font-medium text-[var(--accent)] no-underline">
-            Alerts
-          </NavLink>
-          <button type="button" onClick={logout} className="text-left">
-            <b className="block text-sm font-semibold text-[var(--text)]">{user?.name || "PCC Officer"}</b>
-            <span className="block text-xs text-[var(--text3)]">AWP Cell · IPEOT Panvel</span>
-          </button>
-        </div>
-      </header>
-      <div className="flex min-h-0 flex-1">
-        <nav aria-label="PCC navigation" className="flex w-[240px] shrink-0 flex-col gap-0.5 bg-[var(--sidebar)] px-3.5 py-[22px]">
-          {NAV.map((item) => (
-            <span key={item.to}>
+  const sidebar = (
+    <nav aria-label="PCC navigation" className="relative flex h-full flex-col overflow-x-hidden overflow-y-auto px-3 pt-4 pb-0 scroll-thin">
+      <p className="mx-1 mb-3 text-[11px] leading-snug text-wc-ink2">
+        <b className="tracking-[0.12em] text-wc-ink">PRAGATI</b> · ONGC
+        <span className="block text-wc-ink3">Project Approval, Governance, Allocation, Tracking & Implementation</span>
+      </p>
+      <div className="mx-1 mb-4 rounded-[14px] border border-[#f1dc9c] bg-white/70 px-3.5 py-3 shadow-[0_1px_2px_rgb(150_100_20/0.06)]">
+        <p className="text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">PCC</p>
+        <p className="mt-0.5 text-[15px] font-bold text-wc-ink">AWP Cell</p>
+        <p className="text-[12px] text-wc-ink2">Coordinator</p>
+      </div>
+      <ul className="flex flex-col gap-0.5">
+        {NAV.map((item) => {
+          const badge = item.badgeKey ? badges[item.badgeKey] : 0;
+          const Icon = item.icon;
+          return (
+            <li key={item.to}>
               <NavLink
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex items-center justify-between rounded-[10px] px-3.5 py-2.5 text-sm no-underline ${
-                    isActive ? "bg-[var(--sb-active)] font-semibold text-[var(--sb-active-text)]" : "text-[var(--sidebar-text)]"
-                  }`
+                  cx(
+                    "flex items-center gap-3 rounded-[12px] px-3 py-2.5 text-[13.5px] no-underline transition",
+                    isActive ? "bg-wc-yellow font-semibold text-wc-ink shadow-[0_4px_14px_-8px_rgb(200_150_30/0.8)]" : "text-wc-ink2 hover:bg-white/60",
+                  )
                 }
               >
-                {({ isActive }) => (
-                  <>
-                    <span>{item.label}</span>
-                    {item.badgeKey && badges[item.badgeKey] ? (
-                      <i className={`rounded-full px-2 py-px text-[11px] font-bold not-italic ${isActive ? "bg-white/90 text-[var(--primary)]" : "bg-[var(--nav-line)] text-[var(--sidebar-text)]"}`}>
-                        {badges[item.badgeKey]}
-                      </i>
-                    ) : null}
-                  </>
-                )}
+                <Icon className="size-[18px] shrink-0 text-[#6b5320]" strokeWidth={1.8} />
+                <span className="flex-1 whitespace-nowrap">{item.label}</span>
+                {badge ? <Count n={badge} /> : null}
               </NavLink>
-              {item.divider ? <hr className="my-2.5 border-0 border-t border-[var(--nav-line)]" /> : null}
-            </span>
-          ))}
-          <div className="flex-1" />
-          <p className="px-3.5 py-3 text-xs leading-relaxed text-[var(--text3)]">
-            {dash.data?.cycle?.title || "AWP"} open
-            <br />
-            closes {close}
-          </p>
-        </nav>
-        <main className="min-w-0 flex-1 px-9 py-8">
-          <div className="mx-auto flex max-w-[1240px] flex-col">
+              {item.divider ? <hr className="mx-3 my-2 border-0 border-t border-[#f0d995]" /> : null}
+            </li>
+          );
+        })}
+      </ul>
+      <div className={cx("mx-1 mt-5 rounded-[14px] border px-3.5 py-3", cycle ? "border-[#f3cf62] bg-wc-yellow-soft" : "border-wc-line bg-white/70")}>
+        <p className="text-[12px] font-semibold text-wc-ink">{cycle ? cycle.title : "No open AWP cycle"}</p>
+        <p className="text-[12px] text-wc-ink2">{cycle ? `Closes ${close} · ${cycle.days_left} day${cycle.days_left === 1 ? "" : "s"} left` : "Open a cycle when the next AWP is called"}</p>
+      </div>
+      <div className="mx-1 mt-3 flex flex-col gap-1.5 text-[12px]">
+        <button type="button" onClick={() => setHelpOpen(true)} className="inline-flex items-center gap-2 text-left font-medium text-wc-gold hover:underline">
+          <BookOpen className="size-3.5" /> Help & user manual
+        </button>
+        <span className="inline-flex items-center gap-2 text-wc-ink3">
+          <ShieldCheck className="size-3.5" /> Signed in via ONGC SSO · 2FA
+        </span>
+      </div>
+      <div className="min-h-[24px] flex-1" />
+      <RigSkyline className="pointer-events-none -mx-3 mt-2 w-[calc(100%+24px)]" />
+    </nav>
+  );
+
+  return (
+    <div className="wc-theme flex min-h-screen flex-col">
+      <header className="no-print sticky top-0 z-30 flex items-center gap-3 px-4 py-2.5 backdrop-blur-[2px] lg:gap-5 lg:px-6" style={{ background: "linear-gradient(90deg, rgb(255 236 170 / 0.92), rgb(255 243 205 / 0.92) 45%, rgb(255 233 160 / 0.92))" }}>
+        <button type="button" className="grid size-9 place-items-center rounded-lg text-wc-ink lg:hidden" onClick={() => setNavOpen(true)} aria-label="Open navigation">
+          <Menu className="size-5" />
+        </button>
+        <div className="flex items-center gap-3">
+          <img src="/brand/ongc-emblem.svg" alt="ONGC" className="h-11 w-11 rounded-md object-contain shadow-sm" />
+          <span className="hidden h-9 w-px bg-[#e2c77e] sm:block" />
+          <img src="/brand/ongc-wordmark.jpg" alt="ONGC — Energy: Now and Next" className="hidden h-9 w-auto object-contain sm:block" />
+          <span className="hidden h-9 w-px bg-[#e2c77e] md:block" />
+          <div className="leading-tight">
+            <p className="text-[19px] font-bold tracking-[0.12em] text-wc-ink">PRAGATI</p>
+            <p className="text-[11.5px] font-medium text-wc-ink2">PCC · ONGC</p>
+          </div>
+        </div>
+        <form onSubmit={search} className="mx-auto hidden max-w-[460px] min-w-[200px] flex-1 md:block">
+          <label className="flex h-10 items-center gap-2.5 rounded-full border border-[#f3e2b0] bg-white/95 px-4 shadow-[0_2px_10px_-6px_rgb(150_100_20/0.5)]">
+            <Search className="size-4 text-wc-ink2" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              className="w-full bg-transparent text-[13px] text-wc-ink outline-none placeholder:text-wc-ink3"
+              placeholder="Search proposals, work centres, accession no."
+              aria-label="Search"
+            />
+          </label>
+        </form>
+        <div className="ml-auto flex items-center gap-3 lg:gap-5">
+          <div className="relative">
+            <button type="button" onClick={() => setAiOpen((v) => !v)} className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-wc-gold">
+              Ask AI <Sparkles className="size-4 text-wc-amber" />
+            </button>
+            {aiOpen ? (
+              <div className="pop absolute right-0 z-40 mt-3 w-[300px] rounded-[14px] border border-wc-line bg-white p-4 text-[12.5px] text-wc-ink2 shadow-wc">
+                <p className="font-semibold text-wc-ink">Ask PRAGATI AI</p>
+                <p className="mt-1">Search reports and PCRs you are allowed to see. The knowledge index connects in a later phase.</p>
+                <button type="button" className="mt-3 rounded-lg bg-wc-yellow-soft px-3 py-1.5 text-left font-semibold text-wc-ink hover:bg-wc-yellow" onClick={() => navigate("/pcc/knowledge")}>
+                  Open Knowledge & AI
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <NavLink to="/pcc/notifications" className="relative grid size-9 place-items-center rounded-full text-wc-ink hover:bg-white/60" aria-label="Notifications">
+            <Bell className="size-5" strokeWidth={1.8} />
+          </NavLink>
+          <div className="relative" ref={menuRef}>
+            <button type="button" onClick={() => setMenuOpen((v) => !v)} className="flex items-center gap-2.5 rounded-full py-1 pr-1 pl-1 hover:bg-white/50" aria-haspopup="menu" aria-expanded={menuOpen}>
+              <span className="grid size-9 place-items-center rounded-full bg-gradient-to-b from-[#a0661e] to-[#7d4c12] text-[12.5px] font-bold text-white">{initials(user?.name || "PCC")}</span>
+              <span className="hidden text-left leading-tight sm:block">
+                <span className="block text-[13px] font-semibold text-wc-ink">{user?.name || "PCC Officer"}</span>
+                <span className="block text-[11px] text-wc-ink2">Coordinator · AWP Cell</span>
+              </span>
+              <ChevronDown className="size-4 text-wc-ink2" />
+            </button>
+            {menuOpen ? (
+              <div role="menu" className="pop absolute right-0 z-40 mt-2 w-[250px] rounded-[14px] border border-wc-line bg-white p-2 shadow-wc">
+                <div className="px-3 py-2 text-[12px] text-wc-ink2">
+                  <p className="text-[13px] font-semibold text-wc-ink">{user?.name}</p>
+                  <p>
+                    {user?.designation || "PCC"} · CPF {user?.cpf}
+                  </p>
+                  <p>Coordinator · AWP Cell</p>
+                </div>
+                <hr className="my-1 border-0 border-t border-wc-line-soft" />
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setHelpOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-wc-ink hover:bg-wc-yellow-soft">
+                  <BookOpen className="size-4 text-wc-gold" /> Help & user manual
+                </button>
+                <button type="button" role="menuitem" onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-wc-red-ink hover:bg-wc-red">
+                  <LogOut className="size-4" /> Sign out
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 gap-0 px-0 pb-4 lg:gap-3 lg:pr-4">
+        <aside className="no-print sticky top-[64px] hidden h-[calc(100vh-64px-16px)] w-[264px] shrink-0 lg:block">{sidebar}</aside>
+        {navOpen ? (
+          <div className="fixed inset-0 z-50 lg:hidden">
+            <button type="button" className="absolute inset-0 bg-[#3a2a05]/30" onClick={() => setNavOpen(false)} aria-label="Close navigation" />
+            <aside className="slide-in absolute inset-y-0 left-0 w-[272px] overflow-y-auto" style={{ background: "linear-gradient(180deg,#fff3cc,#fff8e4)" }}>
+              <button type="button" className="absolute top-3 right-3 z-10 grid size-8 place-items-center rounded-lg text-wc-ink" onClick={() => setNavOpen(false)} aria-label="Close">
+                <X className="size-5" />
+              </button>
+              {sidebar}
+            </aside>
+          </div>
+        ) : null}
+        <main className="min-w-0 flex-1 rounded-none border-wc-line bg-wc-panel/95 px-4 py-6 shadow-[0_10px_40px_-20px_rgb(150_100_20/0.45)] sm:px-6 lg:mt-1 lg:rounded-[20px] lg:border lg:px-8">
+          <div className="mx-auto flex max-w-[1280px] flex-col gap-5">
             <Outlet />
           </div>
         </main>
       </div>
+
+      {helpOpen ? <HelpDrawer onClose={() => setHelpOpen(false)} /> : null}
+    </div>
+  );
+}
+
+const MANUAL: { title: string; steps: string[] }[] = [
+  {
+    title: "Route a new proposal",
+    steps: [
+      "Project Center lists proposals waiting for the AWP Cell.",
+      "Confirm the department and type of study, add a secondary department if needed, then forward. The department I/C is notified.",
+      "Return a proposal to the work centre when the submission needs a change. The same number is kept.",
+    ],
+  },
+  {
+    title: "Run the AWP window",
+    steps: ["AWP Cycles shows who has submitted and who is still drafting.", "Extend the close date or close the window early. Work centres see the change at once."],
+  },
+  {
+    title: "Keep the register",
+    steps: ["MIS is the project register across work centres.", "Actions taken and Audit Trail record every forward, return and master change. Entries cannot be edited."],
+  },
+];
+
+function HelpDrawer({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50">
+      <button type="button" className="absolute inset-0 bg-[#3a2a05]/30" onClick={onClose} aria-label="Close help" />
+      <aside className="slide-in absolute inset-y-0 right-0 flex w-full max-w-[460px] flex-col bg-wc-panel shadow-2xl">
+        <header className="flex items-center justify-between border-b border-wc-line px-6 py-4">
+          <div>
+            <p className="text-[11px] font-bold tracking-[0.14em] text-wc-gold uppercase">PRAGATI</p>
+            <h2 className="text-[17px] font-bold text-wc-ink">PCC coordinator — user manual</h2>
+          </div>
+          <button type="button" onClick={onClose} className="grid size-8 place-items-center rounded-lg text-wc-ink hover:bg-wc-yellow-soft" aria-label="Close">
+            <X className="size-5" />
+          </button>
+        </header>
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {MANUAL.map((s) => (
+            <section key={s.title}>
+              <h3 className="text-[14px] font-semibold text-wc-ink">{s.title}</h3>
+              <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-[13px] leading-relaxed text-wc-ink2">
+                {s.steps.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ol>
+            </section>
+          ))}
+          <p className="rounded-xl bg-wc-yellow-soft px-4 py-3 text-[12.5px] text-[#6b4c00]">Login is through ONGC SSO (domain / CPF + 2FA).</p>
+        </div>
+      </aside>
     </div>
   );
 }

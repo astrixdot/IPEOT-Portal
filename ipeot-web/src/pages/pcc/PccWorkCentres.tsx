@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api";
-import { btn } from "../../ui";
+import { btnClass } from "../wc/wcui";
 
 export function PccWorkCentres() {
   const qc = useQueryClient();
@@ -53,7 +53,7 @@ export function PccWorkCentres() {
               <p className="font-medium text-ink">{h.work_centre_name}</p>
               <p className="mt-1 text-sm text-ink-2">Outgoing {h.outgoing_name} · Incoming {h.incoming_name} · Effective {h.effective_from ? new Date(h.effective_from).toLocaleDateString("en-IN") : "—"}</p>
               <p className="text-xs text-ink-3">Status {h.status} · {h.reason}</p>
-              <button type="button" className={`${btn} mt-3 bg-navy text-white`} onClick={() => updateMaster.mutate(h.handover_id)}>
+              <button type="button" className={`${btnClass("primary")} mt-3`} onClick={() => updateMaster.mutate(h.handover_id)}>
                 Update master
               </button>
             </article>

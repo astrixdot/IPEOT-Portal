@@ -1,152 +1,265 @@
-import { useState, type FormEvent } from "react";
-import { Link } from "react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, errorText } from "../../api";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, FileUp, Info, Send } from "lucide-react";
+import { ApiError, api, errorText } from "../../api";
 import { useSession } from "../../auth";
-import { Banner, btn, field } from "../../ui";
+import { useToast } from "../../lib/toast";
+import { cx } from "../../lib/format";
+import { Banner, Btn, Card, Empty, PageHead, Pill, WC_API, categoryTone, fmtTime, useWcContext } from "./wcui";
+import type { WcProposalRow } from "./WcDashboard";
+import { ProposalForm, coordinatorFrom, draftFromServer, emptyDraft, toPayload, useMasters, type DraftBody } from "./ProposalForm";
 
-type Masters = {
-  departments: Array<{ department_id: number; department_name: string }>;
-  projectTypes: Array<{ project_type_id: number; department_id: number; type_name: string }>;
-};
+const PATH = [
+  { t: "Coordinator / authorised officer → IPEOT PCC", s: "coordinator notified" },
+  { t: "I/C of the department", s: "accept / modify scope / reject" },
+  { t: "IPEOT fixes final category", s: "Unscheduled or Short-term" },
+  { t: "HOD", s: "schedule and Chief Investigator" },
+  { t: "Authorization", s: "as per the category IPEOT assigns" },
+  { t: "WBS created on SAP", s: "CI assigned" },
+];
 
 export function WcUnscheduled() {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const session = useSession();
   const user = session.data?.user;
-  const qc = useQueryClient();
-  const masters = useQuery({ queryKey: ["wc-masters"], queryFn: () => api<Masters>("/api/crud/v1/wc/masters") });
-  const list = useQuery({
-    queryKey: ["wc-unscheduled"],
-    queryFn: () => api<{ items: Array<{ proposal_id: number; proposal_no: string; title: string; status: string; first_submitted_at: string; submitter_name: string; department_name: string; type_name: string }> }>("/api/crud/v1/wc/unscheduled"),
-  });
-  const [error, setError] = useState("");
-  const [form, setForm] = useState({
-    departmentId: "",
-    projectTypeId: "",
-    title: "",
-    backgroundReasons: "",
-    urgencyJustification: "",
-    scopeOfWork: "",
-    expectedDeliverables: "",
-    envisagedBenefit: "",
-    requiredByDate: "",
-    samplesToSend: false,
-    sampleDescription: "",
-    installationText: "",
-  });
+  const ctx = useWcContext();
+  const masters = useMasters();
+  const list = useQuery({ queryKey: ["wc-unscheduled"], queryFn: () => api<{ items: WcProposalRow[]; fyLabel: string | null }>(`${WC_API}/unscheduled`) });
 
-  const save = useMutation({
-    mutationFn: (submit: boolean) =>
-      api("/api/crud/v1/wc/unscheduled", {
-        method: "POST",
-        body: JSON.stringify({
-          ...form,
-          departmentId: Number(form.departmentId),
-          projectTypeId: Number(form.projectTypeId),
-          samplesToSend: form.samplesToSend,
-          submit,
-          coordinator: { name: user?.name, designation: user?.designation, cpfNo: user?.cpf },
-        }),
-      }),
-    onSuccess: async () => {
-      setError("");
-      await qc.invalidateQueries({ queryKey: ["wc-unscheduled"] });
-      await qc.invalidateQueries({ queryKey: ["wc-dashboard"] });
-    },
-    onError: (err) => setError(errorText(err)),
-  });
+  const [draftId, setDraftId] = useState<number | null>(params.get("edit") ? Number(params.get("edit")) : null);
+  const [form, setForm] = useState<DraftBody>(emptyDraft());
+  const [status, setStatus] = useState<string>("DRAFT");
+  const [missing, setMissing] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const slideRef = useRef<HTMLInputElement>(null);
 
-  const types = (masters.data?.projectTypes || []).filter((t) => !form.departmentId || t.department_id === Number(form.departmentId));
+  useEffect(() => {
+    if (!draftId) {
+      setForm(emptyDraft(coordinatorFrom(ctx.data?.user)));
+      setStatus("DRAFT");
+      return;
+    }
+    api<Record<string, unknown>>(`${WC_API}/drafts/${draftId}`)
+      .then((r) => {
+        setForm(draftFromServer(r));
+        setStatus(String(r.status));
+      })
+      .catch((err) => toast.push("Could not open the request", errorText(err), "critical"));
+  }, [draftId, toast]);
 
-  function onSubmit(e: FormEvent, submit: boolean) {
-    e.preventDefault();
-    save.mutate(submit);
+  const me = ctx.data?.user;
+  useEffect(() => {
+    if (!me || draftId) return;
+    setForm((f) => (f.coordinator.name ? f : { ...f, coordinator: { ...f.coordinator, ...coordinatorFrom(me) } }));
+  }, [me, draftId]);
+
+  async function save(submit: boolean) {
+    setBusy(true);
+    try {
+      const body = JSON.stringify(toPayload(form, { submit }));
+      const r = draftId
+        ? await api<{ proposalId: number; proposalNo: string | null }>(`${WC_API}/unscheduled/${draftId}`, { method: "PUT", body })
+        : await api<{ proposalId: number; proposalNo: string | null }>(`${WC_API}/unscheduled`, { method: "POST", body });
+      setMissing([]);
+      qc.invalidateQueries({ queryKey: ["wc-unscheduled"] });
+      qc.invalidateQueries({ queryKey: ["wc-dashboard"] });
+      if (submit) {
+        toast.push(`Submitted to IPEOT PCC as ${r.proposalNo}`, "You will be notified at every step", "success");
+        setDraftId(null);
+        setParams({}, { replace: true });
+        setForm(emptyDraft(coordinatorFrom(ctx.data?.user)));
+        navigate(`/wc/proposals/${r.proposalId}`);
+      } else {
+        setDraftId(r.proposalId);
+        setSavedAt(new Date());
+        toast.push("Saved as draft", undefined, "success");
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "validation" && err.detail) setMissing(err.detail.replace(/^Complete the mandatory fields:\s*/, "").split(/,\s*/));
+      toast.push(submit ? "Cannot submit yet" : "Could not save", errorText(err), "critical");
+    } finally {
+      setBusy(false);
+    }
   }
 
+  async function onSlide(file: File | undefined) {
+    if (!file) return;
+    try {
+      const res = await fetch(`${WC_API}/parse-slide`, { method: "POST", credentials: "include", body: file, headers: { "Content-Type": "application/octet-stream" } });
+      const body = await res.json();
+      if (!res.ok) throw new ApiError(res.status, body.error, body.message);
+      setForm((f) => ({
+        ...f,
+        title: body.title || f.title,
+        backgroundReasons: body.backgroundReasons || f.backgroundReasons,
+        scopeOfWork: body.scopeOfWork || f.scopeOfWork,
+        envisagedBenefit: body.envisagedBenefit || f.envisagedBenefit,
+        urgencyJustification: body.urgencyJustification || f.urgencyJustification,
+        coordinator: {
+          name: body.coordinator?.name || f.coordinator.name,
+          designation: body.coordinator?.designation || f.coordinator.designation,
+          cpfNo: body.coordinator?.cpfNo || f.coordinator.cpfNo,
+          mobileNo: body.coordinator?.mobileNo || f.coordinator.mobileNo,
+        },
+      }));
+      toast.push("Slide read into the form", "Check the fields, then choose department and type of study", "success");
+    } catch (err) {
+      toast.push("Could not read the slide", errorText(err), "critical");
+    } finally {
+      if (slideRef.current) slideRef.current.value = "";
+    }
+  }
+
+  const items = list.data?.items || [];
+  const wcName = ctx.data?.workCentre?.work_centre_name || "work centre";
+  const isReturned = status === "RETURNED";
+
   return (
-    <div className="space-y-8">
-      <div>
-        <p className="text-xs text-ink-3"><Link to="/wc" className="text-teal-ink hover:underline">Dashboard</Link> / Unscheduled Request</p>
-        <h1 className="mt-1 font-display text-3xl font-semibold">Unscheduled Project Request</h1>
-        <p className="mt-1 text-sm text-ink-3">Open throughout the year · no submission window</p>
-      </div>
+    <>
+      <PageHead
+        crumbs={[{ label: "Dashboard", to: "/wc" }, { label: "Unscheduled Request" }]}
+        title="Unscheduled Project Request"
+        right={
+          <Pill tone="green" className="h-9 px-3.5 text-[12.5px]">
+            Open throughout the year · no submission window
+          </Pill>
+        }
+      />
+      <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="grid gap-3 md:grid-cols-[1fr_1.3fr]">
+            <Card bodyClass="p-4">
+              <p className="text-[11.5px] font-medium tracking-wide text-wc-ink3 uppercase">Submitted by</p>
+              <p className="mt-0.5 text-[14.5px] font-semibold text-wc-ink">
+                {user?.name} · CPF {user?.cpf}
+              </p>
+              <p className="mt-1 text-[12px] text-wc-ink2">Coordinator, or an asset officer authorised by the coordinator for unscheduled submission</p>
+            </Card>
+            <div className="flex gap-3 rounded-[16px] border border-[#c9def2] bg-wc-blue/70 p-4 text-[12.5px] leading-relaxed text-wc-blue-ink">
+              <Info className="mt-0.5 size-4 shrink-0" />
+              <p>
+                Submitted as <b>Unscheduled</b>. IPEOT decides the final category (Unscheduled or Short-term) after review. The coordinator is notified of every submission and it appears on the coordinator's dashboard.
+              </p>
+            </div>
+          </div>
 
-      {error ? <Banner>{error}</Banner> : null}
+          <Card
+            title={draftId ? (isReturned ? "Revise & resubmit" : "Draft request") : "New request"}
+            right={
+              <span>
+                Fields marked <b className="text-wc-red-ink">*</b> are mandatory{savedAt ? ` · saved ${fmtTime(savedAt)}` : ""}
+                {draftId ? (
+                  <button
+                    type="button"
+                    className="ml-3 font-semibold text-wc-gold hover:underline"
+                    onClick={() => {
+                      setDraftId(null);
+                      setParams({}, { replace: true });
+                    }}
+                  >
+                    + New request
+                  </button>
+                ) : null}
+              </span>
+            }
+          >
+            <div className="flex flex-col gap-4">
+              {isReturned ? <Banner tone="yellow">IPEOT returned this request for changes. Update the fields and submit again — the same request number is kept.</Banner> : null}
+              {missing.length ? <Banner tone="red">Complete the mandatory fields: {missing.join(", ")}</Banner> : null}
+              <ProposalForm
+                mode="unscheduled"
+                masters={masters.data}
+                value={form}
+                onChange={setForm}
+                missing={missing}
+                attachSlot={
+                  <>
+                    <span className="text-wc-line">|</span>
+                    <button type="button" onClick={() => slideRef.current?.click()} className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-wc-gold hover:underline">
+                      <FileUp className="size-3.5" /> Read a filled single-project slide
+                    </button>
+                    <input ref={slideRef} type="file" accept=".pptx" hidden onChange={(e) => onSlide(e.target.files?.[0])} />
+                  </>
+                }
+              />
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-wc-line-soft pt-4">
+                <a href={`${WC_API}/template?kind=single`} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-wc-gold no-underline hover:underline">
+                  <Download className="size-4" /> Download single-project template (PPTX)
+                </a>
+                <div className="flex gap-2.5">
+                  <Btn onClick={() => save(false)} disabled={busy}>
+                    Save as draft
+                  </Btn>
+                  <Btn variant="primary" onClick={() => save(true)} disabled={busy}>
+                    <Send className="size-4" /> Submit to IPEOT PCC
+                  </Btn>
+                </div>
+              </div>
+            </div>
+          </Card>
+        </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-        <form className="rounded-2xl border border-line bg-surface p-5 space-y-4" onSubmit={(e) => onSubmit(e, true)}>
-          <p className="text-sm text-ink-2">Submitted by <strong>{user?.name}</strong> · CPF {user?.cpf} · as Unscheduled</p>
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="text-sm">
-              <span className="font-medium">Project category — IPEOT department *</span>
-              <select className={`${field} mt-1`} required value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value, projectTypeId: "" })}>
-                <option value="">Select</option>
-                {(masters.data?.departments || []).map((d) => (
-                  <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm">
-              <span className="font-medium">Type of study / job *</span>
-              <select className={`${field} mt-1`} required value={form.projectTypeId} onChange={(e) => setForm({ ...form, projectTypeId: e.target.value })}>
-                <option value="">Select</option>
-                {types.map((t) => <option key={t.project_type_id} value={t.project_type_id}>{t.type_name}</option>)}
-              </select>
-            </label>
-          </div>
-          <label className="block text-sm"><span className="font-medium">Project title *</span>
-            <input className={`${field} mt-1`} required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
-          <label className="block text-sm"><span className="font-medium">Background / reasons *</span>
-            <textarea className={`${field} mt-1 min-h-20`} required value={form.backgroundReasons} onChange={(e) => setForm({ ...form, backgroundReasons: e.target.value })} /></label>
-          <label className="block text-sm"><span className="font-medium">Why it cannot wait for the next AWP *</span>
-            <textarea className={`${field} mt-1 min-h-20`} required value={form.urgencyJustification} onChange={(e) => setForm({ ...form, urgencyJustification: e.target.value })} /></label>
-          <label className="block text-sm"><span className="font-medium">Scope of work and expected deliverables *</span>
-            <textarea className={`${field} mt-1 min-h-20`} required value={form.scopeOfWork} onChange={(e) => setForm({ ...form, scopeOfWork: e.target.value })} /></label>
-          <label className="block text-sm"><span className="font-medium">Envisaged benefit *</span>
-            <textarea className={`${field} mt-1 min-h-16`} required value={form.envisagedBenefit} onChange={(e) => setForm({ ...form, envisagedBenefit: e.target.value })} /></label>
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="text-sm"><span className="font-medium">Required by</span>
-              <input type="date" className={`${field} mt-1`} value={form.requiredByDate} onChange={(e) => setForm({ ...form, requiredByDate: e.target.value })} /></label>
-            <label className="text-sm"><span className="font-medium">Installation</span>
-              <input className={`${field} mt-1`} value={form.installationText} onChange={(e) => setForm({ ...form, installationText: e.target.value })} /></label>
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={form.samplesToSend} onChange={(e) => setForm({ ...form, samplesToSend: e.target.checked })} />
-            Samples to be sent
-          </label>
-          {form.samplesToSend ? (
-            <input className={field} placeholder="e.g. Yes — 2 tubing pieces" value={form.sampleDescription} onChange={(e) => setForm({ ...form, sampleDescription: e.target.value })} />
-          ) : null}
-          <div className="flex flex-wrap gap-3">
-            <button type="button" className={btn} disabled={save.isPending} onClick={(e) => onSubmit(e as unknown as FormEvent, false)}>Save as draft</button>
-            <button type="submit" className={`${btn} bg-navy text-white`} disabled={save.isPending}>Submit to IPEOT PCC</button>
-          </div>
-        </form>
-
-        <aside className="space-y-4">
-          <div className="rounded-2xl border border-line bg-surface p-5 text-sm">
-            <h2 className="font-display text-lg font-semibold">Approval path for this request</h2>
-            <ol className="mt-3 list-decimal space-y-2 pl-4 text-ink-2">
-              <li>Coordinator / authorised officer → IPEOT PCC</li>
-              <li>I/C of the department: accept / modify scope / reject</li>
-              <li>IPEOT may mark Short-term (DEPT_IC)</li>
-              <li>HOD: endorse; I/C schedules and allots CI</li>
-            </ol>
-            <p className="mt-3 text-xs text-ink-3">You are notified at every step, including the reason if a proposal is returned.</p>
-          </div>
-          <div className="rounded-2xl border border-line bg-surface p-5">
-            <h2 className="font-display text-lg font-semibold">Unscheduled requests · this FY</h2>
-            <ul className="mt-3 divide-y divide-line">
-              {(list.data?.items || []).map((item) => (
-                <li key={item.proposal_id} className="py-3 text-sm">
-                  <Link to={`/wc/proposals/${item.proposal_id}`} className="font-medium text-ink hover:text-teal-ink">{item.title}</Link>
-                  <p className="font-mono text-xs text-ink-3">{item.proposal_no || item.status}</p>
+        <div className="flex flex-col gap-4">
+          <Card title="Approval path for this request">
+            <ol className="relative flex flex-col gap-3.5">
+              {PATH.map((s, i) => (
+                <li key={s.t} className="relative flex gap-3">
+                  {i < PATH.length - 1 ? <span className="absolute top-7 left-[13px] h-[calc(100%-12px)] w-0.5 bg-wc-line" /> : null}
+                  <span className={cx("relative z-[1] grid size-7 shrink-0 place-items-center rounded-full text-[12px] font-bold", i === 0 ? "bg-wc-badge text-[#3a2a05]" : "border border-wc-line bg-white text-wc-ink2")}>{i + 1}</span>
+                  <span className="text-[13px] leading-snug">
+                    <b className="block text-wc-ink">{s.t}</b>
+                    <span className="text-wc-ink2">{s.s}</span>
+                  </span>
                 </li>
               ))}
-            </ul>
-          </div>
-        </aside>
+            </ol>
+            <p className="mt-4 rounded-xl bg-wc-yellow-soft px-3.5 py-2.5 text-[12.5px] text-[#6b4c00]">You are notified at every step, including the reason if a proposal is returned.</p>
+          </Card>
+          <Card title={`Unscheduled requests from ${wcName} · FY ${list.data?.fyLabel || ""}`} bodyClass="p-2">
+            {items.length ? (
+              <ul>
+                {items.map((m) => {
+                  const editable = m.status === "DRAFT" || m.status === "RETURNED";
+                  return (
+                    <li key={m.proposal_id}>
+                      <button
+                        type="button"
+                        onClick={() => (editable ? (setDraftId(m.proposal_id), window.scrollTo({ top: 0, behavior: "smooth" })) : navigate(`/wc/proposals/${m.proposal_id}`))}
+                        className={cx("w-full rounded-xl px-3 py-2.5 text-left hover:bg-wc-yellow-soft/60", draftId === m.proposal_id && "bg-wc-yellow-soft")}
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11.5px] font-semibold text-wc-gold">{m.proposal_no || "Draft"}</span>
+                          <Pill tone={m.stage_tone}>{m.stage_label}</Pill>
+                        </span>
+                        <span className="mt-1 block text-[13px] font-semibold text-wc-ink">{m.title}</span>
+                        <span className="mt-0.5 block text-[12px] text-wc-ink2">
+                          By {m.by_coordinator ? "Coordinator" : m.submitter_name} · IPEOT category:{" "}
+                          <Pill tone={categoryTone(m.final_category_code, m.final_category)} className="py-0 text-[10.5px]">
+                            {m.final_category}
+                          </Pill>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <Empty>No unscheduled requests this year.</Empty>
+            )}
+            <p className="px-3 pt-2 pb-1 text-[12px] text-wc-ink3">
+              Officers allowed to submit:{" "}
+              <Link to="/wc/access" className="font-semibold text-wc-gold">
+                manage in User Access
+              </Link>
+            </p>
+          </Card>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

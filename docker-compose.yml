@@ -100,6 +100,8 @@ services:
       DEV_PORT: "3034"
     ports:
       - "${IPEOT_CRUD_HOST_PORT:-3034}:3034"
+    volumes:
+      - ipeot_uploads:/app/uploads
     networks:
       - ipeot_net
     depends_on:

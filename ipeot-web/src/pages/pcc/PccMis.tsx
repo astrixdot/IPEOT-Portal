@@ -1,11 +1,13 @@
-import { Link } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api";
-import { useState } from "react";
-import { field } from "../../ui";
+import { wcInput } from "../wc/wcui";
 
 export function PccMis() {
-  const [qtext, setQtext] = useState("");
+  const [params] = useSearchParams();
+  const [qtext, setQtext] = useState(params.get("q") || "");
+  useEffect(() => setQtext(params.get("q") || ""), [params]);
   const q = useQuery({
     queryKey: ["pcc-mis"],
     queryFn: () =>
@@ -37,7 +39,7 @@ export function PccMis() {
           <p className="text-xs text-ink-3"><Link to="/pcc" className="text-teal-ink hover:underline">Dashboard</Link> / MIS</p>
           <h1 className="mt-1 font-display text-3xl font-semibold">MIS · Project register</h1>
         </div>
-        <input className={`${field} max-w-xs`} placeholder="Search projects" value={qtext} onChange={(e) => setQtext(e.target.value)} />
+        <input className={`${wcInput} max-w-xs`} placeholder="Search projects" value={qtext} onChange={(e) => setQtext(e.target.value)} />
       </div>
       <div className="grid gap-3 sm:grid-cols-4">
         {(q.data?.byStage || []).slice(0, 8).map((s) => (

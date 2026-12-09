@@ -29,4 +29,19 @@ docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP
 echo "Applying 016_proposal_sections.sql…"
 docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/016_proposal_sections.sql"
 
+echo "Applying 017_sequencer.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/017_sequencer.sql"
+
+echo "Applying 018_shared_id_seq.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/018_shared_id_seq.sql"
+
+echo "Applying 019_renumber_existing_ids.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/019_renumber_existing_ids.sql"
+
+echo "Applying 020_wc_persona.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/020_wc_persona.sql"
+
+echo "Applying 021_wc_demo_data.sql…"
+docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - < "$ROOT/migrations/021_wc_demo_data.sql"
+
 echo "Done. PCC CPF 100002 / WC CPF 100010 · password Ipeot@123"

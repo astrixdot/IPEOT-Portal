@@ -371,20 +371,53 @@ router.post("/pcc/cycles", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => 
   }
 });
 
-router.post("/pcc/cycles/:id/extend", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => {
-  const closeAt = req.body?.closeAt;
-  const reason = req.body?.reason || "Extended by PCC";
-  await pool.query(
-    `UPDATE pragati.awp_cycle SET submission_close_at = $2::timestamptz, updated_at = now(), updated_by = $3
-     WHERE cycle_id = $1`,
-    [req.params.id, closeAt, req.session.user.id],
+router.put("/pcc/cycles/:id", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const { title, openAt, closeAt } = req.body || {};
+  if (!title || !openAt || !closeAt) return res.status(400).json({ error: "validation", message: "Title, open date and close date are required" });
+  const reopen = new Date(closeAt).getTime() > Date.now();
+  const updated = await pool.query(
+    `UPDATE pragati.awp_cycle
+     SET title = $3, submission_open_at = $4::timestamptz, submission_close_at = $5::timestamptz,
+         status = CASE WHEN $6 THEN 'OPEN' ELSE status END,
+         closed_at = CASE WHEN $6 THEN NULL ELSE closed_at END,
+         updated_at = now(), updated_by = $7
+     WHERE cycle_id = $1 AND institute_id = $2
+     RETURNING cycle_id, status`,
+    [req.params.id, iid, title, openAt, closeAt, reopen, req.session.user.id],
   );
+  if (!updated.rows[0]) return res.status(404).json({ error: "not_found", message: "Cycle not found" });
+  await pool.query(
+    `UPDATE pragati.awp_cycle_window SET starts_at = $2::timestamptz, ends_at = $3::timestamptz
+     WHERE cycle_id = $1 AND window_type = 'SUBMISSION'`,
+    [req.params.id, openAt, closeAt],
+  );
+  res.json({ ok: true, status: updated.rows[0].status });
+});
+
+router.post("/pcc/cycles/:id/extend", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => {
+  const iid = instituteId(req.session.user);
+  const closeAt = req.body?.closeAt;
+  if (!closeAt) return res.status(400).json({ error: "validation", message: "Choose a new close date" });
+  const reason = req.body?.reason || "Extended by PCC";
+  const reopen = new Date(closeAt).getTime() > Date.now();
+  const updated = await pool.query(
+    `UPDATE pragati.awp_cycle
+     SET submission_close_at = $3::timestamptz,
+         status = CASE WHEN $4 THEN 'OPEN' ELSE status END,
+         closed_at = CASE WHEN $4 THEN NULL ELSE closed_at END,
+         updated_at = now(), updated_by = $5
+     WHERE cycle_id = $1 AND institute_id = $2
+     RETURNING status`,
+    [req.params.id, iid, closeAt, reopen, req.session.user.id],
+  );
+  if (!updated.rows[0]) return res.status(404).json({ error: "not_found", message: "Cycle not found" });
   await pool.query(
     `UPDATE pragati.awp_cycle_window SET ends_at = $2::timestamptz, extension_reason = $3
      WHERE cycle_id = $1 AND window_type = 'SUBMISSION'`,
     [req.params.id, closeAt, reason],
   );
-  res.json({ ok: true });
+  res.json({ ok: true, status: updated.rows[0].status });
 });
 
 router.post("/pcc/cycles/:id/close", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => {
