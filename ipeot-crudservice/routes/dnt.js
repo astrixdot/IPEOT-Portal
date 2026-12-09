@@ -133,6 +133,107 @@ router.get("/dnt/initiatives", requirePerm("DNT_PORTFOLIO_READ"), handleTx(async
   return { initiatives: rows };
 }));
 
+router.get("/dnt/catalogue", requirePerm("DNT_SUBMIT", "DNT_REWORK", "DNT_PORTFOLIO_READ"), handleTx(async (c, req) => {
+  const institute = instituteId(req.session.user);
+  const { rows: categories } = await c.query(
+    `SELECT category_code, category_name FROM master.project_category
+     WHERE institute_id = $1 AND selectable_at_submission ORDER BY category_name`,
+    [institute],
+  );
+  const { rows: fields } = await c.query(
+    `SELECT pg.page_key, pg.name AS page_name, s.prefix, s.name AS section_name, f.field_key, f.label,
+            f.field_type, f.required, f.options, f.position
+     FROM master.form_page pg
+     JOIN master.form_section s ON s.page_id = pg.page_id AND s.institute_id = pg.institute_id
+     JOIN master.form_field f ON f.section_id = s.section_id AND f.institute_id = pg.institute_id
+     WHERE pg.institute_id = $1
+     ORDER BY pg.position, s.position, f.position`,
+    [institute],
+  );
+  const { rows: verticals } = await c.query(
+    `SELECT department_id, department_code, department_name FROM master.department
+     WHERE institute_id = $1 AND department_kind = 'VERTICAL' AND is_active ORDER BY department_name`,
+    [institute],
+  );
+  return { categories, fields, verticals };
+}));
+
+router.get("/dnt/officials", requirePerm("REVIEW_REQUEST"), handleTx(async (c, req) => {
+  const role = req.query.role === "CISO_OFFICIAL" ? "CISO_OFFICIAL" : "CIS_OFFICIAL";
+  const { rows } = await c.query(
+    `SELECT u.user_id, u.full_name, u.cpf_no
+     FROM core.user_role_assignment a
+     JOIN core.role r ON r.role_id = a.role_id AND r.role_code = $2
+     JOIN core.user_account u ON u.user_id = a.user_id
+     WHERE a.institute_id = $1 AND a.is_active AND a.revoked_at IS NULL
+     ORDER BY u.full_name`,
+    [instituteId(req.session.user), role],
+  );
+  return { officials: rows };
+}));
+
+router.get("/dnt/meetings", requirePerm("DGC_MEETING_MANAGE", "DGC_DECIDE"), handleTx(async (c, req) => {
+  const { rows } = await c.query(
+    `SELECT m.meeting_id, m.meeting_no, m.meeting_date, m.status
+     FROM pragati.tac_meeting m
+     JOIN master.committee c ON c.committee_id = m.committee_id AND c.committee_code = 'DGC'
+     WHERE m.institute_id = $1
+     ORDER BY m.meeting_date DESC, m.meeting_id DESC`,
+    [instituteId(req.session.user)],
+  );
+  return { meetings: rows };
+}));
+
+router.get("/dnt/meetings/:id", requirePerm("DGC_MEETING_MANAGE", "DGC_DECIDE"), handleTx(async (c, req) => {
+  const meeting = await c.query(
+    `SELECT m.meeting_id, m.meeting_no, m.meeting_date, m.status
+     FROM pragati.tac_meeting m WHERE m.meeting_id = $1`,
+    [req.params.id],
+  );
+  const { rows } = await c.query(
+    `SELECT ai.agenda_item_id, ai.proposal_id, ai.seq_no, ai.carried_from_agenda_item_id,
+            p.proposal_no, v.title, st.stage_code,
+            td.decision, td.remarks,
+            plan.planned_end,
+            cis.status AS cis_status, ciso.status AS ciso_status
+     FROM pragati.tac_agenda_item ai
+     JOIN pragati.proposal p ON p.proposal_id = ai.proposal_id
+     LEFT JOIN pragati.proposal_version v ON v.version_id = p.current_version_id
+     LEFT JOIN wf.workflow_instance wi ON wi.instance_id = p.workflow_instance_id
+     LEFT JOIN wf.workflow_stage st ON st.stage_id = wi.current_stage_id
+     LEFT JOIN pragati.tac_decision td ON td.agenda_item_id = ai.agenda_item_id
+     LEFT JOIN LATERAL (
+       SELECT planned_end FROM pragati.initiative_plan
+       WHERE proposal_id = p.proposal_id AND baseline_no = 0 AND status = 'INDICATIVE'
+       ORDER BY revision_no DESC LIMIT 1
+     ) plan ON true
+     LEFT JOIN LATERAL (
+       SELECT status FROM pragati.initiative_review
+       WHERE proposal_id = p.proposal_id AND review_type = 'CIS' AND phase = 'PRELIM'
+       ORDER BY review_id DESC LIMIT 1
+     ) cis ON true
+     LEFT JOIN LATERAL (
+       SELECT status FROM pragati.initiative_review
+       WHERE proposal_id = p.proposal_id AND review_type = 'CISO' AND phase = 'PRELIM'
+       ORDER BY review_id DESC LIMIT 1
+     ) ciso ON true
+     WHERE ai.meeting_id = $1
+     ORDER BY ai.seq_no`,
+    [req.params.id],
+  );
+  return { meeting: meeting.rows[0] || null, items: rows };
+}));
+
+router.get("/dnt/portfolio", requirePerm("DNT_PORTFOLIO_READ", "DGC_DECIDE"), handleTx(async (c) => {
+  const { rows } = await c.query(
+    `SELECT di_number, title, vertical, category, priority, workflow_stage, planned_end, forecast_end,
+            cumulative_delay_days, open_change_requests, last_dgc_decision
+     FROM rpt.v_dgc_portfolio
+     ORDER BY di_number NULLS LAST`,
+  );
+  return { portfolio: rows };
+}));
+
 router.get("/dnt/initiatives/:id", requirePerm("DNT_PORTFOLIO_READ"), handleTx(async (c, req) => {
   const params = [req.params.id];
   const where = scopeFilter(req.session.user, params);
@@ -151,7 +252,91 @@ router.get("/dnt/initiatives/:id", requirePerm("DNT_PORTFOLIO_READ"), handleTx(a
     err.code = "initiative_not_found";
     throw err;
   }
-  return rows[0];
+  const id = req.params.id;
+  const user = req.session.user;
+  const versions = await c.query(
+    `SELECT version_id, version_no, title, problem_statement, scope_of_work, expected_deliverables, change_reason, created_at
+     FROM pragati.proposal_version WHERE proposal_id = $1 ORDER BY version_no`,
+    [id],
+  );
+  const plans = await c.query(
+    `SELECT plan_id, baseline_no, revision_no, status, planned_start, planned_end
+     FROM pragati.initiative_plan WHERE proposal_id = $1 ORDER BY baseline_no, revision_no`,
+    [id],
+  );
+  const milestones = await c.query(
+    `SELECT m.plan_id, m.milestone_code, m.milestone_name, m.planned_end, m.status, m.is_deployment_gate
+     FROM pragati.plan_milestone m
+     JOIN pragati.initiative_plan p ON p.plan_id = m.plan_id
+     WHERE p.proposal_id = $1 ORDER BY m.plan_id, m.seq_no`,
+    [id],
+  );
+  const reviewRows = await c.query(
+    `SELECT review_id, review_type, phase, status, confidentiality, findings, conditions, assigned_to_user_id
+     FROM pragati.initiative_review WHERE proposal_id = $1 ORDER BY review_id`,
+    [id],
+  );
+  const reviews = reviewRows.rows.map((review) => {
+    if (review.confidentiality === "RESTRICTED" && !canReadRestricted(user, rows[0].department_id)) {
+      return { review_id: review.review_id, review_type: review.review_type, phase: review.phase, status: review.status, confidentiality: "RESTRICTED", restricted: true };
+    }
+    return review;
+  });
+  const decisions = await c.query(
+    `SELECT m.meeting_no, m.meeting_date, ai.agenda_item_id, ai.carried_from_agenda_item_id, td.decision, td.remarks
+     FROM pragati.tac_agenda_item ai
+     JOIN pragati.tac_meeting m ON m.meeting_id = ai.meeting_id
+     LEFT JOIN pragati.tac_decision td ON td.agenda_item_id = ai.agenda_item_id
+     WHERE ai.proposal_id = $1 ORDER BY ai.agenda_item_id`,
+    [id],
+  );
+  const documents = await c.query(
+    `SELECT d.document_id, d.title, d.confidentiality, v.file_name
+     FROM doc.entity_document ed
+     JOIN doc.document d ON d.document_id = ed.document_id
+     LEFT JOIN doc.document_version v ON v.version_id = d.current_version_id
+     WHERE ed.entity_type = 'PROPOSAL' AND ed.entity_id = $1 AND d.is_deleted = false`,
+    [id],
+  );
+  const events = await c.query(
+    `SELECT e.action_code, e.remarks, e.performed_at, fs.stage_code AS from_stage, ts.stage_code AS to_stage
+     FROM wf.workflow_event_log e
+     JOIN pragati.proposal p ON p.workflow_instance_id = e.instance_id
+     LEFT JOIN wf.workflow_stage fs ON fs.stage_id = e.from_stage_id
+     LEFT JOIN wf.workflow_stage ts ON ts.stage_id = e.to_stage_id
+     WHERE p.proposal_id = $1 ORDER BY e.event_id`,
+    [id],
+  );
+  const workstreams = await c.query(
+    `SELECT stream, status FROM pragati.initiative_workstream WHERE proposal_id = $1 ORDER BY stream`,
+    [id],
+  );
+  const clarifications = await c.query(
+    `SELECT clarification_id, question, response, status FROM pragati.proposal_clarification WHERE proposal_id = $1 ORDER BY clarification_id`,
+    [id],
+  );
+  const changes = await c.query(
+    `SELECT change_request_id, delay_days, cumulative_delay_days, tolerance_days, route, status, reason, workflow_instance_id
+     FROM pragati.schedule_change_request WHERE proposal_id = $1 ORDER BY change_request_id`,
+    [id],
+  );
+  return {
+    ...rows[0],
+    versions: versions.rows,
+    plans: plans.rows,
+    milestones: milestones.rows,
+    reviews,
+    decisions: decisions.rows,
+    documents: documents.rows.map((doc) => (
+      doc.confidentiality === "RESTRICTED" && !canReadRestricted(user, rows[0].department_id)
+        ? { document_id: doc.document_id, confidentiality: "RESTRICTED", restricted: true }
+        : doc
+    )),
+    events: events.rows,
+    workstreams: workstreams.rows,
+    clarifications: clarifications.rows,
+    changes: changes.rows,
+  };
 }));
 
 router.get("/dnt/initiatives/:id/actions", handleTx(async (c, req) => {
@@ -252,8 +437,15 @@ router.get("/dnt/reviews", requirePerm("CIS_REVIEW", "CISO_REVIEW"), handleTx(as
   const user = req.session.user;
   const scope = portfolioScope(user.roles || []);
   if (!scope.reviewTypes?.length && scope.kind !== "institute") return { reviews: [] };
+  const permissions = user.permissions || [];
+  const asked = req.query.type === "CIS" || req.query.type === "CISO" ? req.query.type : null;
+  const types = (scope.reviewTypes || ["CIS", "CISO"]).filter((type) => {
+    if (asked && type !== asked) return false;
+    return type === "CISO" ? permissions.includes("CISO_REVIEW") : permissions.includes("CIS_REVIEW");
+  });
+  if (!types.length) return { reviews: [] };
   const params = [user.id];
-  const types = (scope.reviewTypes || ["CIS", "CISO"]).map((type) => {
+  const placeholders = types.map((type) => {
     params.push(type);
     return `$${params.length}`;
   });
@@ -262,7 +454,7 @@ router.get("/dnt/reviews", requirePerm("CIS_REVIEW", "CISO_REVIEW"), handleTx(as
      FROM pragati.initiative_review r
      JOIN pragati.proposal p ON p.proposal_id = r.proposal_id
      LEFT JOIN pragati.proposal_version v ON v.version_id = p.current_version_id
-     WHERE r.review_type IN (${types.join(", ")})
+     WHERE r.review_type IN (${placeholders.join(", ")})
        AND r.status IN ('REQUESTED', 'IN_PROGRESS')
        AND (r.assigned_to_user_id IS NULL OR r.assigned_to_user_id = $1)
      ORDER BY r.review_id`,
