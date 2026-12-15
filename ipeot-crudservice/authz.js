@@ -1,6 +1,6 @@
 export function hasPermission(user, ...codes) {
   if (!user) return false;
-  if ((user.roles || []).some((role) => role.code === "ADMIN")) return true;
+  if ((user.roles || []).some((role) => role.code === "ADMIN" || role.code === "SYS_ADMIN")) return true;
   const have = new Set(user.permissions || []);
   return codes.some((code) => have.has(code));
 }
@@ -16,6 +16,18 @@ export function validateAssignment({ scope, departmentId, workCentreId }) {
 export function requirePermission(...codes) {
   return (req, res, next) => {
     if (hasPermission(req.session?.user, ...codes)) return next();
+    return res.status(403).json({ error: "forbidden" });
+  };
+}
+
+export function isKeeper(user) {
+  if (!user) return false;
+  return (user.roles || []).some((role) => role.code === "ADMIN" || role.code === "SYS_ADMIN" || role.code === "PCC_AWP_CELL");
+}
+
+export function requireKeeper() {
+  return (req, res, next) => {
+    if (isKeeper(req.session?.user)) return next();
     return res.status(403).json({ error: "forbidden" });
   };
 }

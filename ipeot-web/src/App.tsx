@@ -1,4 +1,4 @@
-import { RouterProvider, createBrowserRouter } from "react-router";
+import { Navigate, RouterProvider, createBrowserRouter, useLocation } from "react-router";
 import { RequireAuth } from "./RequireAuth";
 import { HomeRedirect } from "./HomeRedirect";
 import { NoRolePage } from "./pages/NoRolePage";
@@ -8,6 +8,9 @@ import { WcShell } from "./layout/WcShell";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { AwpPage, InboxPage, ProjectsPage } from "./pages/Lists";
+import { AdminHomePage } from "./pages/AdminHomePage";
+import { AdminPeoplePage } from "./pages/AdminPeoplePage";
+import { MasterDataPage } from "./pages/MasterDataPage";
 import { AdminMastersPage } from "./pages/AdminMastersPage";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
 import { MatrixPage } from "./pages/MatrixPage";
@@ -17,6 +20,7 @@ import { NewProposalPage } from "./pages/NewProposalPage";
 import { ProposalDetailPage } from "./pages/ProposalDetailPage";
 import { LimsDashboard } from "./pages/LimsDashboard";
 import { WcDashboard } from "./pages/wc/WcDashboard";
+import { WcProjectStatus } from "./pages/wc/WcProjectStatus";
 import { WcAwpSubmission } from "./pages/wc/WcAwpSubmission";
 import { WcUnscheduled } from "./pages/wc/WcUnscheduled";
 import { WcNotifications } from "./pages/wc/WcNotifications";
@@ -34,12 +38,16 @@ import { PccProposalDetail } from "./pages/pcc/PccProposalDetail";
 import { PccNotifications } from "./pages/pcc/PccNotifications";
 import { PccAudit } from "./pages/pcc/PccAudit";
 import { PccTac, PccReports, PccKnowledge } from "./pages/pcc/PccStubs";
-import { DntShell } from "./pages/dnt/DntShell";
 import {
   ApprovalsPage, AssessPage, AssignPage, BaselinePage, ChangePage, ChangesPage, CisPage, CisoPage,
   ClarificationsPage, DashboardPage as DntDashboardPage, DgcPage, EscalationsPage, ExecutionPage,
-  InitiativePage, MeetingDetailPage, MeetingsPage, MinePage, PortfolioPage, RegisterPage, ScrutinyPage,
+  InitiativePage, MeetingDetailPage, MeetingsPage, MinePage, NotificationsPage, PortfolioPage, RegisterPage, RoleHome, ScrutinyPage,
 } from "./pages/dnt/pages";
+
+function WorkspaceRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/wc/workspace${search}`} replace />;
+}
 
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
@@ -60,7 +68,10 @@ const router = createBrowserRouter([
           { path: "proposals", element: <ProposalsPage /> },
           { path: "proposals/new", element: <NewProposalPage /> },
           { path: "proposals/:id", element: <ProposalDetailPage /> },
-          { path: "admin/masters", element: <AdminMastersPage /> },
+          { path: "admin", element: <AdminHomePage /> },
+          { path: "admin/people", element: <AdminPeoplePage /> },
+          { path: "admin/masters", element: <MasterDataPage /> },
+          { path: "admin/catalogues", element: <AdminMastersPage /> },
           { path: "admin/users", element: <AdminUsersPage /> },
           { path: "admin/workflow", element: <MatrixPage /> },
           { path: "admin/audit", element: <AuditPage /> },
@@ -70,19 +81,17 @@ const router = createBrowserRouter([
         element: <WcShell />,
         children: [
           { path: "wc", element: <WcDashboard /> },
+          { path: "wc/projects", element: <WcProjectStatus /> },
           { path: "wc/awp", element: <WcAwpSubmission /> },
           { path: "wc/unscheduled", element: <WcUnscheduled /> },
-          { path: "wc/notifications", element: <WcNotifications /> },
+          { path: "wc/workspace", element: <WcNotifications /> },
+          { path: "wc/notifications", element: <WorkspaceRedirect /> },
           { path: "wc/history", element: <WcHistory /> },
           { path: "wc/access", element: <WcAccess /> },
           { path: "wc/handover", element: <WcHandover /> },
           { path: "wc/proposals/:id", element: <WcProposalDetail /> },
-        ],
-      },
-      {
-        element: <DntShell />,
-        children: [
-          { path: "dnt", element: <RegisterPage /> },
+          { path: "dnt", element: <RoleHome /> },
+          { path: "dnt/register", element: <RegisterPage /> },
           { path: "dnt/mine", element: <MinePage /> },
           { path: "dnt/baseline", element: <BaselinePage /> },
           { path: "dnt/changes", element: <ChangesPage /> },
@@ -102,6 +111,7 @@ const router = createBrowserRouter([
           { path: "dnt/ciso", element: <CisoPage /> },
           { path: "dnt/dgc", element: <DgcPage /> },
           { path: "dnt/initiatives/:id", element: <InitiativePage /> },
+          { path: "dnt/notifications", element: <NotificationsPage /> },
         ],
       },
       {
@@ -118,6 +128,7 @@ const router = createBrowserRouter([
           { path: "pcc/work-centres", element: <PccWorkCentres /> },
           { path: "pcc/notifications", element: <PccNotifications /> },
           { path: "pcc/audit", element: <PccAudit /> },
+          { path: "pcc/masters", element: <MasterDataPage /> },
           { path: "pcc/proposals/:id", element: <PccProposalDetail /> },
         ],
       },

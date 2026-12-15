@@ -437,9 +437,11 @@ async function createDraft(c, user, { categoryCode, body, cycleId, submissionId 
     )?.code ||
     "WC_COORDINATOR";
   const coord = await c.query(
-    `SELECT a.user_id FROM core.user_role_assignment a JOIN core.role r ON r.role_id = a.role_id AND r.role_code = 'WC_COORDINATOR'
-     WHERE a.work_centre_id = $1 AND a.is_active AND a.revoked_at IS NULL ORDER BY a.valid_from DESC LIMIT 1`,
-    [workCentreId],
+    `SELECT a.user_id FROM core.user_role_assignment a
+     JOIN core.role r ON r.role_id = a.role_id AND r.role_id = core.role_id_for('WC_COORDINATOR', $2)
+     WHERE a.institute_id = $2 AND a.work_centre_id = $1 AND a.is_active AND a.revoked_at IS NULL
+     ORDER BY a.valid_from DESC LIMIT 1`,
+    [workCentreId, iid],
   );
   const prop = await c.query(
     `INSERT INTO pragati.proposal (
@@ -448,7 +450,7 @@ async function createDraft(c, user, { categoryCode, body, cycleId, submissionId 
      ) VALUES (
        $1, $2, (SELECT category_id FROM master.project_category WHERE institute_id = $1 AND category_code = $3),
        (SELECT category_id FROM master.project_category WHERE institute_id = $1 AND category_code = $3),
-       $4, $5, $6, $7, (SELECT role_id FROM core.role WHERE role_code = $8 AND institute_id IS NULL), $9, 'DRAFT', $10, $7
+       $4, $5, $6, $7, core.role_id_for($8, $1), $9, 'DRAFT', $10, $7
      ) RETURNING proposal_id`,
     [
       iid,
@@ -1268,9 +1270,11 @@ async function submitUnscheduled(c, user, proposalId) {
   await startWorkflow(c, user, { proposalId, versionId, workflowCode: "AWP_UNSCHEDULED", remarks: "Unscheduled request" });
 
   const coord = await c.query(
-    `SELECT a.user_id FROM core.user_role_assignment a JOIN core.role r ON r.role_id = a.role_id AND r.role_code = 'WC_COORDINATOR'
-     WHERE a.work_centre_id = $1 AND a.is_active AND a.revoked_at IS NULL ORDER BY a.valid_from DESC LIMIT 1`,
-    [workCentreId],
+    `SELECT a.user_id FROM core.user_role_assignment a
+     JOIN core.role r ON r.role_id = a.role_id AND r.role_id = core.role_id_for('WC_COORDINATOR', $2)
+     WHERE a.institute_id = $2 AND a.work_centre_id = $1 AND a.is_active AND a.revoked_at IS NULL
+     ORDER BY a.valid_from DESC LIMIT 1`,
+    [workCentreId, iid],
   );
   if (coord.rows[0] && String(coord.rows[0].user_id) !== String(user.id)) {
     const t = await c.query(
@@ -1587,7 +1591,8 @@ router.get(
       c.query(
         `SELECT t.role_id, t.role_code, t.role_name
          FROM core.role_grant_rule g
-         JOIN core.role grantor ON grantor.role_id = g.grantor_role_id AND grantor.role_code = 'WC_COORDINATOR'
+         JOIN core.role grantor ON grantor.role_id = g.grantor_role_id
+           AND grantor.role_id = core.role_id_for('WC_COORDINATOR', $1)
          JOIN core.role t ON t.role_id = g.grantable_role_id
          WHERE g.institute_id = $1 AND g.is_active ORDER BY t.role_code`,
         [iid],
@@ -1615,7 +1620,8 @@ router.post(
     if (!target.rows[0]) throw fail(404, "CPF not found in the SAP employee directory — use Fetch from SAP first", "not_found");
     const role = await c.query(
       `SELECT t.role_id FROM core.role t JOIN core.role_grant_rule g ON g.grantable_role_id = t.role_id AND g.is_active
-       JOIN core.role grantor ON grantor.role_id = g.grantor_role_id AND grantor.role_code = 'WC_COORDINATOR'
+       JOIN core.role grantor ON grantor.role_id = g.grantor_role_id
+         AND grantor.role_id = core.role_id_for('WC_COORDINATOR', $2)
        WHERE t.role_code = $1 AND g.institute_id = $2`,
       [roleCode, iid],
     );
@@ -1648,14 +1654,28 @@ router.put(
   requirePerm("WC_USER_AUTHORIZE"),
   handleTx(async (c, req) => {
     const user = req.session.user;
+    const iid = instituteId(user);
     const { scopeLabel, permissions, validTo, roleCode } = req.body || {};
     if (roleCode && !["L3_PROPOSER", "WC_VIEWER", "WC_L2"].includes(roleCode)) throw fail(400, "The coordinator cannot grant this access type", "bad_role");
+    let grantedRoleId = null;
+    if (roleCode) {
+      const role = await c.query(
+        `SELECT t.role_id FROM core.role t
+         JOIN core.role_grant_rule g ON g.grantable_role_id = t.role_id AND g.is_active
+         JOIN core.role grantor ON grantor.role_id = g.grantor_role_id
+           AND grantor.role_id = core.role_id_for('WC_COORDINATOR', $2)
+         WHERE t.role_code = $1 AND g.institute_id = $2`,
+        [roleCode, iid],
+      );
+      if (!role.rows[0]) throw fail(400, "The coordinator cannot grant this access type", "bad_role");
+      grantedRoleId = role.rows[0].role_id;
+    }
     const perms = (permissions || []).filter((p) => PERMISSIONS.includes(p) && !(roleCode === "WC_VIEWER" && p === "SUBMIT_UNSCHEDULED"));
     const r = await c.query(
       `UPDATE core.user_role_assignment a SET scope_label = COALESCE($2, scope_label), permission_codes = $3, valid_to = $4::date,
-         role_id = COALESCE((SELECT role_id FROM core.role WHERE role_code = $6 AND institute_id IS NULL), role_id), updated_at = now(), updated_by = $7
+         role_id = COALESCE($6, role_id), updated_at = now(), updated_by = $7
        WHERE assignment_id = $1 AND work_centre_id = $5 AND revoked_at IS NULL RETURNING assignment_id`,
-      [req.params.assignmentId, scopeLabel || null, perms, validTo || null, wcId(user), roleCode || null, user.id],
+      [req.params.assignmentId, scopeLabel || null, perms, validTo || null, wcId(user), grantedRoleId, user.id],
     );
     if (!r.rows[0]) throw fail(404, "Access not found", "not_found");
     await audit(c, user, "UPDATE", "core", "user_role_assignment", req.params.assignmentId, { scopeLabel, perms, validTo, roleCode });
@@ -1728,7 +1748,7 @@ router.post(
 
 // Handover of charge -------------------------------------------------------------------
 
-async function handoverInventory(c, workCentreId) {
+async function handoverInventory(c, workCentreId, instituteId) {
   const { rows } = await c.query(
     `SELECT
        (SELECT count(*)::int FROM pragati.proposal p JOIN pragati.awp_submission s ON s.submission_id = p.submission_id
@@ -1740,12 +1760,14 @@ async function handoverInventory(c, workCentreId) {
           AND NOT EXISTS (SELECT 1 FROM proj.project x WHERE x.proposal_id = p.proposal_id AND x.status = 'COMPLETED')) AS open_projects,
        (SELECT count(*)::int FROM pragati.proposal_clarification c JOIN pragati.proposal p ON p.proposal_id = c.proposal_id
           WHERE p.work_centre_id = $1 AND c.status = 'OPEN') AS open_actions,
-       (SELECT count(DISTINCT a.user_id)::int FROM core.user_role_assignment a JOIN core.role r ON r.role_id = a.role_id
-          WHERE a.work_centre_id = $1 AND a.is_active AND a.revoked_at IS NULL AND r.role_code <> 'WC_COORDINATOR') AS users_administered,
+       (SELECT count(DISTINCT a.user_id)::int FROM core.user_role_assignment a
+          JOIN core.role r ON r.role_id = a.role_id
+          WHERE a.institute_id = $2 AND a.work_centre_id = $1 AND a.is_active AND a.revoked_at IS NULL
+            AND r.role_id IS DISTINCT FROM core.role_id_for('WC_COORDINATOR', $2)) AS users_administered,
        (SELECT count(*)::int FROM proj.project p WHERE p.work_centre_id = $1 AND p.status = 'COMPLETED'
           AND p.completed_on >= CURRENT_DATE - INTERVAL '3 years'
           AND NOT EXISTS (SELECT 1 FROM proj.project_feedback f WHERE f.project_id = p.project_id)) AS awaiting_feedback`,
-    [workCentreId],
+    [workCentreId, instituteId],
   );
   return rows[0];
 }
@@ -1760,22 +1782,22 @@ router.get(
       c.query(
         `SELECT a.valid_from, u.full_name, u.cpf_no, u.designation
          FROM core.user_role_assignment a
-         JOIN core.role r ON r.role_id = a.role_id AND r.role_code = 'WC_COORDINATOR'
+         JOIN core.role r ON r.role_id = a.role_id AND r.role_id = core.role_id_for('WC_COORDINATOR', $2)
          JOIN core.user_account u ON u.user_id = a.user_id
-         WHERE a.work_centre_id = $1 AND a.is_active AND a.revoked_at IS NULL
+         WHERE a.institute_id = $2 AND a.work_centre_id = $1 AND a.is_active AND a.revoked_at IS NULL
          ORDER BY a.valid_from DESC LIMIT 1`,
-        [workCentreId],
+        [workCentreId, instituteId(user)],
       ),
       c.query(
         `SELECT u.full_name, u.cpf_no, a.valid_from, a.valid_to, (a.is_active AND a.revoked_at IS NULL) AS is_current
          FROM core.user_role_assignment a
-         JOIN core.role r ON r.role_id = a.role_id AND r.role_code = 'WC_COORDINATOR'
+         JOIN core.role r ON r.role_id = a.role_id AND r.role_id = core.role_id_for('WC_COORDINATOR', $2)
          JOIN core.user_account u ON u.user_id = a.user_id
-         WHERE a.work_centre_id = $1
+         WHERE a.institute_id = $2 AND a.work_centre_id = $1
          ORDER BY a.valid_from DESC`,
-        [workCentreId],
+        [workCentreId, instituteId(user)],
       ),
-      handoverInventory(c, workCentreId),
+      handoverInventory(c, workCentreId, instituteId(user)),
       c.query(
         `SELECT h.*, u.full_name AS incoming_name, u.cpf_no AS incoming_cpf, u.designation AS incoming_designation, u.org_unit_name AS incoming_unit,
                 ws.stage_code, ws.wc_progress_step
@@ -1893,7 +1915,7 @@ router.get(
     const user = req.session.user;
     const workCentreId = wcId(user);
     const wc = await workCentreRow(c, workCentreId);
-    const inv = await handoverInventory(c, workCentreId);
+    const inv = await handoverInventory(c, workCentreId, instituteId(user));
     const h = (
       await c.query(
         `SELECT h.*, u.full_name, u.cpf_no FROM core.coordinator_handover h JOIN core.user_account u ON u.user_id = h.incoming_user_id

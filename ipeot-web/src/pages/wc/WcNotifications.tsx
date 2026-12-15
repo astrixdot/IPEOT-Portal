@@ -162,7 +162,7 @@ export function WcNotifications() {
     await api(`${WC_API}/notifications/read-all`, { method: "POST" });
     qc.invalidateQueries({ queryKey: ["wc-notifications"] });
     qc.invalidateQueries({ queryKey: ["wc-context"] });
-    toast.push("All notifications marked as read", undefined, "success");
+    toast.push("Workspace marked as read", undefined, "success");
   }
 
   async function respond(action: "REPLY" | "EXTENSION" | "ACTIONED" | "ASSIGN", extra: Record<string, unknown> = {}) {
@@ -216,8 +216,8 @@ export function WcNotifications() {
   return (
     <>
       <PageHead
-        crumbs={[{ label: "Dashboard", to: "/wc" }, { label: "Notifications" }]}
-        title="Notifications from IPEOT"
+        crumbs={[{ label: "Dashboard", to: "/wc" }, { label: "Workspace" }]}
+        title="Workspace"
         sub="Delivered in portal + ONGC email · SMS for escalations · daily digest 09:00"
         right={
           <Btn onClick={markAll} className="h-9">
@@ -278,7 +278,7 @@ export function WcNotifications() {
                 );
               })
             ) : (
-              <Empty>No notifications in this view.</Empty>
+              <Empty>Nothing in the workspace yet.</Empty>
             )}
           </div>
 
@@ -423,7 +423,7 @@ export function WcNotifications() {
               </div>
             </Card>
           ) : (
-            <Empty>Select a notification to read it.</Empty>
+            <Empty>Select an item to open it.</Empty>
           )}
         </div>
       )}

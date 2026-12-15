@@ -55,7 +55,7 @@ test("each role walks its step, and a late click does not add an event", async (
   await expect(page.getByRole("navigation")).not.toContainText("Projects");
 
   await signIn(page, "920001");
-  await expect(page.getByRole("navigation")).toContainText("Scrutiny queue");
+  await expect(page.getByRole("navigation")).toContainText("Scrutiny & assignment");
   await open(page, `/dnt/initiatives/${scrutiny}`);
   await page.getByRole("button", { name: "FORWARD", exact: true }).click();
   await expect(page.locator("body")).toContainText("CD_APPROVE");
@@ -110,6 +110,9 @@ test("each role walks its step, and a late click does not add an event", async (
 
   await signIn(page, "920012");
   await open(page, "/dnt/ciso");
+  if (!(await page.getByRole("button", { name: "Claim" }).count())) {
+    await page.getByRole("tab", { name: /My reviews/ }).click();
+  }
   const claim = page.getByRole("button", { name: "Claim" }).first();
   await expect(claim).toBeVisible();
   await claim.click();

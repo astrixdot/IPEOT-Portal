@@ -4,7 +4,7 @@ import { api } from "../api";
 import { useSession } from "../auth";
 import type { SessionUser } from "../types";
 
-export function InstituteSwitch({ tone = "gold" }: { tone?: "gold" | "plain" }) {
+export function InstituteSwitch({ tone = "gold", hideSingle = false }: { tone?: "gold" | "plain"; hideSingle?: boolean }) {
   const session = useSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -14,7 +14,7 @@ export function InstituteSwitch({ tone = "gold" }: { tone?: "gold" | "plain" }) 
   const label = user.instituteCode || user.instituteName || "Institute";
   const text = tone === "gold" ? "text-wc-ink2" : "text-ink-3";
   const field = tone === "gold"
-    ? "h-9 rounded-lg border border-[#f3e2b0] bg-white px-2 text-[13px] font-semibold text-wc-ink"
+    ? "h-9 rounded-lg border border-[var(--wc-field-line)] bg-white px-2 text-[13px] font-semibold text-wc-ink"
     : "h-8 rounded-lg border border-line bg-surface px-2 text-sm text-ink";
 
   async function choose(instituteId: number) {
@@ -28,16 +28,17 @@ export function InstituteSwitch({ tone = "gold" }: { tone?: "gold" | "plain" }) 
   }
 
   if (memberships.length < 2) {
+    if (hideSingle) return null;
     return <span className={`hidden text-[12px] font-semibold sm:inline ${text}`}>{label}</span>;
   }
 
   return (
     <label className={`flex items-center gap-2 text-[12px] font-semibold ${text}`}>
-      Institute
-      <select className={field} value={user.instituteId ?? ""} aria-label="Institute" onChange={(event) => void choose(Number(event.target.value))}>
+      Workflow
+      <select className={field} value={user.instituteId ?? ""} aria-label="Workflow" onChange={(event) => void choose(Number(event.target.value))}>
         {memberships.map((item) => (
           <option key={item.instituteId} value={item.instituteId}>
-            {item.instituteCode}
+            {item.instituteCode} · {item.instituteName}
           </option>
         ))}
       </select>

@@ -13,6 +13,7 @@ import {
   FileBarChart,
   FolderKanban,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu,
   ScrollText,
@@ -27,6 +28,7 @@ import { api } from "../api";
 import { useSession } from "../auth";
 import { cx, initials } from "../lib/format";
 import { Count, RigSkyline } from "../pages/wc/wcui";
+import { ImpersonationBar } from "./ImpersonationBar";
 import { InstituteSwitch } from "./InstituteSwitch";
 
 type BadgeKey = "inbox" | "actions";
@@ -41,7 +43,8 @@ const NAV: NavItem[] = [
   { to: "/pcc/reports", label: "Reports & Closure", icon: FileBarChart, divider: true },
   { to: "/pcc/mis", label: "MIS", icon: ScrollText },
   { to: "/pcc/knowledge", label: "Knowledge & AI", icon: Sparkles, divider: true },
-  { to: "/pcc/work-centres", label: "Work Centres", icon: Building2 },
+  { to: "/pcc/work-centres", label: "Work Centres", icon: Building2, divider: true },
+  { to: "/pcc/masters", label: "Master data", icon: LayoutGrid },
   { to: "/pcc/notifications", label: "Notifications", icon: Bell },
   { to: "/pcc/audit", label: "Audit Trail", icon: Shield },
 ];
@@ -118,7 +121,7 @@ export function PccShell() {
         <b className="tracking-[0.12em] text-wc-ink">PRAGATI</b> · ONGC
         <span className="block text-wc-ink3">Project Approval, Governance, Allocation, Tracking & Implementation</span>
       </p>
-      <div className={cx("mx-1 mb-4 rounded-[14px] border border-[#f1dc9c] bg-white/70 px-3.5 py-3 shadow-[0_1px_2px_rgb(150_100_20/0.06)]", rail && "hidden")}>
+      <div className={cx("mx-1 mb-4 rounded-[14px] border border-[var(--wc-card-line)] bg-[var(--wc-card-bg)] px-3.5 py-3", rail && "hidden")}>
         <p className="text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">PCC</p>
         <p className="mt-0.5 text-[15px] font-bold text-wc-ink">AWP Cell</p>
         <p className="text-[12px] text-wc-ink2">Coordinator</p>
@@ -137,7 +140,7 @@ export function PccShell() {
                   cx(
                     "relative flex items-center gap-3 rounded-[12px] py-2.5 text-[13.5px] no-underline transition",
                     rail ? "justify-center px-2" : "px-3",
-                    isActive ? "bg-wc-yellow font-semibold text-wc-ink shadow-[0_4px_14px_-8px_rgb(200_150_30/0.8)]" : "text-wc-ink2 hover:bg-white/60",
+                    isActive ? "wc-nav-on" : "text-wc-ink2 hover:bg-[var(--wc-nav-hover)]",
                   )
                 }
               >
@@ -152,7 +155,7 @@ export function PccShell() {
         })}
       </ul>
       {rail ? null : (
-        <div className={cx("mx-1 mt-5 rounded-[14px] border px-3.5 py-3", cycle ? "border-[#f3cf62] bg-wc-yellow-soft" : "border-wc-line bg-white/70")}>
+        <div className={cx("mx-1 mt-5 rounded-[14px] border px-3.5 py-3", cycle ? "border-[var(--wc-cycle-line)] bg-[var(--wc-cycle-bg)]" : "border-wc-line bg-white")}>
           <p className="text-[12px] font-semibold text-wc-ink">{cycle ? cycle.title : "No open AWP cycle"}</p>
           <p className="text-[12px] text-wc-ink2">{cycle ? `Closes ${close} · ${cycle.days_left} day${cycle.days_left === 1 ? "" : "s"} left` : "Open a cycle when the next AWP is called"}</p>
         </div>
@@ -177,15 +180,16 @@ export function PccShell() {
 
   return (
     <div className="wc-theme flex min-h-screen flex-col">
-      <header className="no-print sticky top-0 z-30 flex items-center gap-3 px-4 py-2.5 backdrop-blur-[2px] lg:gap-5 lg:px-6" style={{ background: "linear-gradient(90deg, rgb(255 236 170 / 0.92), rgb(255 243 205 / 0.92) 45%, rgb(255 233 160 / 0.92))" }}>
+      <ImpersonationBar />
+      <header className="no-print sticky top-0 z-30 flex items-center gap-3 border-b border-[var(--wc-line)] px-4 py-2.5 shadow-[0_2px_12px_rgb(20_35_50/0.04)] lg:gap-5 lg:px-6" style={{ background: "var(--wc-header)" }}>
         <button type="button" className="grid size-9 place-items-center rounded-lg text-wc-ink lg:hidden" onClick={() => setNavOpen(true)} aria-label="Open navigation">
           <Menu className="size-5" />
         </button>
         <div className="flex items-center gap-3">
-          <img src="/brand/ongc-emblem.svg" alt="ONGC" className="h-11 w-11 rounded-md object-contain shadow-sm" />
-          <span className="hidden h-9 w-px bg-[#e2c77e] sm:block" />
+          <img src="/brand/ongc-emblem.svg" alt="ONGC" className="h-11 w-11 object-contain" />
+          <span className="hidden h-9 w-px bg-[var(--wc-rule)] sm:block" />
           <img src="/brand/ongc-wordmark.jpg" alt="ONGC — Energy: Now and Next" className="hidden h-9 w-auto object-contain sm:block" />
-          <span className="hidden h-9 w-px bg-[#e2c77e] md:block" />
+          <span className="hidden h-9 w-px bg-[var(--wc-rule)] md:block" />
           <div className="leading-tight">
             <p className="text-[19px] font-bold tracking-[0.12em] text-wc-ink">PRAGATI</p>
             <p className="text-[11.5px] font-medium text-wc-ink2">PCC · ONGC</p>
@@ -224,7 +228,7 @@ export function PccShell() {
           </NavLink>
           <div className="relative" ref={menuRef}>
             <button type="button" onClick={() => setMenuOpen((v) => !v)} className="flex items-center gap-2.5 rounded-full py-1 pr-1 pl-1 hover:bg-white/50" aria-haspopup="menu" aria-expanded={menuOpen}>
-              <span className="grid size-9 place-items-center rounded-full bg-gradient-to-b from-[#a0661e] to-[#7d4c12] text-[12.5px] font-bold text-white">{initials(user?.name || "PCC")}</span>
+              <span className="wc-avatar grid size-9 place-items-center rounded-full text-[12.5px] font-bold">{initials(user?.name || "PCC")}</span>
               <span className="hidden text-left leading-tight sm:block">
                 <span className="block text-[13px] font-semibold text-wc-ink">{user?.name || "PCC Officer"}</span>
                 <span className="block text-[11px] text-wc-ink2">Coordinator · AWP Cell</span>
@@ -322,7 +326,7 @@ function HelpDrawer({ onClose }: { onClose: () => void }) {
               </ol>
             </section>
           ))}
-          <p className="rounded-xl bg-wc-yellow-soft px-4 py-3 text-[12.5px] text-[#6b4c00]">Login is through ONGC SSO (domain / CPF + 2FA).</p>
+          <p className="rounded-xl bg-wc-yellow-soft px-4 py-3 text-[12.5px] text-wc-gold-d">Login is through ONGC SSO (domain / CPF + 2FA).</p>
         </div>
       </aside>
     </div>

@@ -39,7 +39,6 @@ export function AdminMastersPage() {
       {section === "centres" ? (
         <CentreSection
           rows={centres.data?.data ?? []}
-          departments={departments.data?.data ?? []}
           loading={centres.isLoading}
           error={centres.error}
           writable={writable}
@@ -49,7 +48,6 @@ export function AdminMastersPage() {
         <TypeSection
           rows={types.data?.data ?? []}
           departments={departments.data?.data ?? []}
-          centres={centres.data?.data ?? []}
           loading={types.isLoading}
           error={types.error}
           writable={writable}
@@ -97,9 +95,52 @@ function DepartmentSection({ rows, loading, error, writable }: { rows: Departmen
 }
 
 function CentreSection({
-  rows, departments, loading, error, writable,
+  rows, loading, error, writable,
 }: {
   rows: WorkCentre[];
+  loading: boolean;
+  error: unknown;
+  writable: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [code, setCode] = useState("");
+  const [name, setName] = useState("");
+  const [message, setMessage] = useState("");
+  const create = useMutation({
+    mutationFn: () => api("/api/crud/v1/admin/work-centres", {
+      method: "POST",
+      body: JSON.stringify({ code, name }),
+    }),
+    onSuccess: async () => {
+      setCode("");
+      setName("");
+      setMessage("");
+      await queryClient.invalidateQueries({ queryKey: ["work-centres"] });
+    },
+    onError: (err) => setMessage(errorText(err)),
+  });
+  return (
+    <section>
+      {error ? <Banner>{errorText(error)}</Banner> : null}
+      {message ? <Banner>{message}</Banner> : null}
+      {writable ? (
+        <form className="mb-4 grid gap-3 rounded-lg border border-line bg-surface p-4 md:grid-cols-[8rem_1fr_auto]" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
+          <input className={field} placeholder="Code" value={code} onChange={(e) => setCode(e.target.value)} required />
+          <input className={field} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required />
+          <button className={btn} type="submit" disabled={create.isPending}>Add work centre</button>
+        </form>
+      ) : null}
+      {loading ? <p className="text-sm text-ink-3">Loading…</p> : (
+        <SimpleRows rows={rows.map((row) => [row.code, row.name, row.type ?? "—", row.active ? "Active" : "Inactive"])} columns={["Code", "Name", "Type", "Status"]} />
+      )}
+    </section>
+  );
+}
+
+function TypeSection({
+  rows, departments, loading, error, writable,
+}: {
+  rows: ProjectType[];
   departments: Department[];
   loading: boolean;
   error: unknown;
@@ -111,15 +152,19 @@ function CentreSection({
   const [departmentId, setDepartmentId] = useState("");
   const [message, setMessage] = useState("");
   const create = useMutation({
-    mutationFn: () => api("/api/crud/v1/admin/work-centres", {
+    mutationFn: () => api("/api/crud/v1/admin/project-types", {
       method: "POST",
-      body: JSON.stringify({ code, name, departmentId: Number(departmentId) }),
+      body: JSON.stringify({
+        code,
+        name,
+        departmentId: Number(departmentId),
+      }),
     }),
     onSuccess: async () => {
       setCode("");
       setName("");
       setMessage("");
-      await queryClient.invalidateQueries({ queryKey: ["work-centres"] });
+      await queryClient.invalidateQueries({ queryKey: ["project-types"] });
     },
     onError: (err) => setMessage(errorText(err)),
   });
@@ -135,75 +180,13 @@ function CentreSection({
             <option value="">Department</option>
             {departments.map((department) => <option key={department.id} value={department.id}>{department.code}</option>)}
           </select>
-          <button className={btn} type="submit" disabled={create.isPending}>Add work centre</button>
-        </form>
-      ) : null}
-      {loading ? <p className="text-sm text-ink-3">Loading…</p> : (
-        <SimpleRows rows={rows.map((row) => [row.code, row.name, row.departmentCode ?? "—", row.active ? "Active" : "Inactive"])} columns={["Code", "Name", "Department", "Status"]} />
-      )}
-    </section>
-  );
-}
-
-function TypeSection({
-  rows, departments, centres, loading, error, writable,
-}: {
-  rows: ProjectType[];
-  departments: Department[];
-  centres: WorkCentre[];
-  loading: boolean;
-  error: unknown;
-  writable: boolean;
-}) {
-  const queryClient = useQueryClient();
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
-  const [departmentId, setDepartmentId] = useState("");
-  const [workCentreId, setWorkCentreId] = useState("");
-  const [message, setMessage] = useState("");
-  const create = useMutation({
-    mutationFn: () => api("/api/crud/v1/admin/project-types", {
-      method: "POST",
-      body: JSON.stringify({
-        code,
-        name,
-        departmentId: Number(departmentId),
-        workCentreId: workCentreId ? Number(workCentreId) : null,
-      }),
-    }),
-    onSuccess: async () => {
-      setCode("");
-      setName("");
-      setWorkCentreId("");
-      setMessage("");
-      await queryClient.invalidateQueries({ queryKey: ["project-types"] });
-    },
-    onError: (err) => setMessage(errorText(err)),
-  });
-  const centreOptions = centres.filter((centre) => !departmentId || String(centre.departmentId) === departmentId);
-  return (
-    <section>
-      {error ? <Banner>{errorText(error)}</Banner> : null}
-      {message ? <Banner>{message}</Banner> : null}
-      {writable ? (
-        <form className="mb-4 grid gap-3 rounded-lg border border-line bg-surface p-4 md:grid-cols-5" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-          <input className={field} placeholder="Code" value={code} onChange={(e) => setCode(e.target.value)} required />
-          <input className={field} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required />
-          <select className={field} value={departmentId} onChange={(e) => { setDepartmentId(e.target.value); setWorkCentreId(""); }} required>
-            <option value="">Department</option>
-            {departments.map((department) => <option key={department.id} value={department.id}>{department.code}</option>)}
-          </select>
-          <select className={field} value={workCentreId} onChange={(e) => setWorkCentreId(e.target.value)}>
-            <option value="">Work centre</option>
-            {centreOptions.map((centre) => <option key={centre.id} value={centre.id}>{centre.code}</option>)}
-          </select>
           <button className={btn} type="submit" disabled={create.isPending}>Add study type</button>
         </form>
       ) : null}
       {loading ? <p className="text-sm text-ink-3">Loading…</p> : (
         <SimpleRows
-          rows={rows.map((row) => [row.code, row.name, row.departmentCode ?? "—", row.workCentreCode ?? "—", row.active ? "Active" : "Inactive"])}
-          columns={["Code", "Name", "Department", "Work centre", "Status"]}
+          rows={rows.map((row) => [row.code, row.name, row.departmentCode ?? "—", row.active ? "Active" : "Inactive"])}
+          columns={["Code", "Name", "Department", "Status"]}
         />
       )}
     </section>

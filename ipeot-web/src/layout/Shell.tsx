@@ -10,14 +10,11 @@ import {
   FlaskConical,
   FolderKanban,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu,
-  Moon,
-  Settings,
   Stamp,
-  Sun,
   Users,
-  Workflow,
   ClipboardList,
   Building2,
   History,
@@ -32,11 +29,10 @@ import {
 import { api } from "../api";
 import { can, isPccCoordinator, isWcCoordinator } from "../access";
 import { useSession } from "../auth";
+import { ImpersonationBar } from "./ImpersonationBar";
 import { InstituteSwitch } from "./InstituteSwitch";
-import { useTheme } from "../lib/theme";
-import { cx } from "../lib/format";
+import { cx, initials } from "../lib/format";
 import { useMediaQuery } from "../lib/hooks";
-import { Avatar } from "../components/ui/primitives";
 import type { SessionUser } from "../types";
 
 type NavItem = { to: string; label: string; icon: LucideIcon; permission?: string; end?: boolean; badgeKey?: "pending" };
@@ -45,7 +41,7 @@ const wcLinks: NavItem[] = [
   { to: "/wc", label: "WC Dashboard", icon: LayoutDashboard, permission: "DASHBOARD_WC", end: true },
   { to: "/wc/awp", label: "AWP Submission", icon: Send, permission: "PROPOSAL_SUBMIT_SCHEDULED" },
   { to: "/wc/unscheduled", label: "Unscheduled", icon: FilePlus2, permission: "PROPOSAL_SUBMIT_UNSCHEDULED" },
-  { to: "/wc/notifications", label: "Notifications", icon: Bell, permission: "NOTIF_READ", badgeKey: "pending" },
+  { to: "/wc/workspace", label: "Workspace", icon: Bell, permission: "NOTIF_READ", badgeKey: "pending" },
   { to: "/wc/history", label: "Project History", icon: History, permission: "HISTORY_READ" },
   { to: "/wc/access", label: "User Access", icon: KeyRound, permission: "WC_USER_AUTHORIZE" },
   { to: "/wc/handover", label: "Handover", icon: RefreshCw, permission: "HANDOVER_INITIATE" },
@@ -78,10 +74,9 @@ const workLinks: NavItem[] = [
 ];
 
 const adminLinks: NavItem[] = [
-  { to: "/admin/masters", label: "Masters", icon: ClipboardList, permission: "admin.masters.read" },
-  { to: "/admin/users", label: "Users", icon: Users, permission: "admin.users.read" },
-  { to: "/admin/workflow", label: "Workflow", icon: Workflow, permission: "admin.matrix.read" },
-  { to: "/admin/audit", label: "Audit", icon: Settings, permission: "admin.audit.read" },
+  { to: "/admin", label: "Workflows", icon: LayoutGrid, permission: "admin.masters.read", end: true },
+  { to: "/admin/people", label: "People", icon: Users, permission: "admin.users.read" },
+  { to: "/admin/masters", label: "Master data", icon: ClipboardList, permission: "admin.masters.read" },
 ];
 
 function visible(user: SessionUser, links: NavItem[]) {
@@ -90,19 +85,17 @@ function visible(user: SessionUser, links: NavItem[]) {
 
 function Brand({ collapsed }: { collapsed: boolean }) {
   return (
-    <div className={cx("flex h-16 items-center gap-3", collapsed ? "justify-center px-0" : "px-5")}>
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-teal to-cyan shadow-[0_6px_18px_-6px_var(--teal)]">
-        <svg viewBox="0 0 32 32" className="size-6" aria-hidden>
-          <path d="M6 19c3.2-6.5 6.6-6.5 10 0s6.8 6.5 10 0" stroke="#04202a" strokeWidth="2.8" fill="none" strokeLinecap="round" />
-          <path d="M6 12.5c3.2-6.5 6.6-6.5 10 0s6.8 6.5 10 0" stroke="#04202a" strokeOpacity=".45" strokeWidth="2.4" fill="none" strokeLinecap="round" />
-        </svg>
-      </span>
+    <div className={cx("flex items-center gap-3 px-3 pt-1 pb-3", collapsed && "justify-center px-1")}>
       {!collapsed ? (
         <div className="min-w-0 leading-tight">
-          <p className="font-display text-[15px] font-semibold tracking-tight text-white">PRAGATI</p>
-          <p className="truncate text-[11px] text-navy-mute">IPEOT · ONGC, Panvel</p>
+          <p className="text-[11px] leading-snug text-wc-ink2">
+            <b className="tracking-[0.12em] text-wc-ink">PRAGATI</b> · ONGC
+          </p>
+          <p className="text-[11px] text-wc-ink3">System administration</p>
         </div>
-      ) : null}
+      ) : (
+        <p className="text-[11px] font-bold tracking-[0.12em] text-wc-ink">IPEOT</p>
+      )}
     </div>
   );
 }
@@ -123,8 +116,8 @@ function NavGroup({
   if (items.length === 0) return null;
   return (
     <div>
-      {!collapsed ? <p className="px-5 pb-1.5 text-[10.5px] font-semibold tracking-[0.14em] text-navy-mute uppercase">{title}</p> : <div className="mx-auto mb-2 h-px w-6 bg-white/10" />}
-      <ul className="space-y-0.5 px-3">
+      {!collapsed ? <p className="px-4 pb-1.5 text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">{title}</p> : <div className="mx-auto mb-2 h-px w-6 bg-[var(--wc-rule)]" />}
+      <ul className="space-y-0.5 px-2">
         {items.map((item) => {
           const badge = item.badgeKey === "pending" ? pending : undefined;
           return (
@@ -136,25 +129,20 @@ function NavGroup({
                 title={collapsed ? item.label : undefined}
                 className={({ isActive }) =>
                   cx(
-                    "group relative flex h-10 items-center gap-3 rounded-lg text-[13.5px] font-medium transition-colors duration-150",
-                    collapsed ? "justify-center px-0" : "px-3",
-                    isActive ? "bg-white/[0.08] text-white" : "text-navy-ink/75 hover:bg-white/[0.05] hover:text-white",
+                    "group relative flex items-center gap-3 rounded-[12px] py-2.5 text-[13.5px] transition",
+                    collapsed ? "justify-center px-2" : "px-3",
+                    isActive ? "wc-nav-on" : "text-wc-ink2 hover:bg-[var(--wc-nav-hover)]",
                   )
                 }
               >
-                {({ isActive }) => (
-                  <>
-                    {isActive ? <span className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full bg-teal" aria-hidden /> : null}
-                    <item.icon className={cx("size-[18px] shrink-0", isActive ? "text-teal" : "text-navy-mute group-hover:text-navy-ink")} aria-hidden />
-                    {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
-                    {badge ? (
-                      <span className={cx("grid h-5 min-w-5 place-items-center rounded-full bg-orange px-1.5 text-[11px] font-bold text-white tabular dark:text-navy", collapsed ? "absolute top-1 right-1 h-4 min-w-4 px-1 text-[10px]" : "ml-auto")}>
-                        {badge}
-                        <span className="sr-only"> pending</span>
-                      </span>
-                    ) : null}
-                  </>
-                )}
+                <item.icon className="size-[18px] shrink-0 text-[#6b5320]" strokeWidth={1.8} aria-hidden />
+                {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
+                {badge ? (
+                  <span className={cx("grid h-5 min-w-5 place-items-center rounded-full bg-wc-badge px-1.5 text-[11px] font-bold text-[#302500]", collapsed ? "absolute top-1 right-1 h-4 min-w-4 px-1 text-[10px]" : "ml-auto")}>
+                    {badge}
+                    <span className="sr-only"> pending</span>
+                  </span>
+                ) : null}
               </NavLink>
             </li>
           );
@@ -168,7 +156,6 @@ export function Shell() {
   const session = useSession();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { theme, toggle } = useTheme();
   const isMobile = useMediaQuery("(max-width: 1023px)");
   const isLaptop = useMediaQuery("(min-width: 1024px) and (max-width: 1279px)");
   const [collapsed, setCollapsed] = useState(false);
@@ -223,6 +210,7 @@ export function Shell() {
   const admin = visible(user, adminLinks);
   const wcMode = isWcCoordinator(user);
   const pccMode = isPccCoordinator(user);
+  const adminPersona = !wcMode && !pccMode && user.roles.some((role) => role.code === "SYS_ADMIN" || role.code === "ADMIN");
 
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
@@ -230,102 +218,114 @@ export function Shell() {
     navigate("/login", { replace: true });
   }
 
+  const rail = sidebarCollapsed && !isMobile;
   const sidebar = (
-    <nav
-      aria-label="Main"
-      className={cx("flex h-full flex-col bg-navy transition-[width] duration-200 ease-out", isMobile ? "w-72" : sidebarCollapsed ? "w-[76px]" : "w-64")}
-      style={{ backgroundImage: "radial-gradient(120% 60% at 0% 0%, rgb(45 212 191 / 0.10), transparent 60%)" }}
-    >
+    <nav aria-label="Administration" className="flex h-full flex-col pt-4" style={{ background: "var(--wc-side)" }}>
       <div className="flex items-center justify-between">
-        <Brand collapsed={sidebarCollapsed && !isMobile} />
+        <Brand collapsed={rail} />
         {isMobile ? (
-          <button type="button" onClick={() => setMobileOpen(false)} className="mr-3 rounded-lg p-2 text-navy-mute hover:bg-white/5 hover:text-white" aria-label="Close navigation">
+          <button type="button" onClick={() => setMobileOpen(false)} className="mr-3 grid size-8 place-items-center rounded-lg text-wc-ink" aria-label="Close navigation">
             <X className="size-5" aria-hidden />
           </button>
         ) : null}
       </div>
-      <div className="flex-1 space-y-6 overflow-y-auto py-4 scroll-thin">
-        <NavGroup title="PRAGATI · PCC" items={pcc} collapsed={sidebarCollapsed && !isMobile} pending={unread || pending} onNavigate={() => setMobileOpen(false)} />
-        <NavGroup title={wcMode ? "PRAGATI · Work centre" : "Work centre"} items={wc} collapsed={sidebarCollapsed && !isMobile} pending={unread || pending} onNavigate={() => setMobileOpen(false)} />
-        {!wcMode && !pccMode ? (
+      <div className={cx("mx-3 mb-4 rounded-[14px] border border-[var(--wc-card-line)] bg-[var(--wc-card-bg)] px-3.5 py-3", rail && "hidden")}>
+        <p className="text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">{user.managingInstitute?.code || "IPEOT"}</p>
+        <p className="mt-0.5 text-[15px] font-bold text-wc-ink">{adminPersona ? "Portal admin" : user.name}</p>
+        <p className="text-[12px] text-wc-ink2">{adminPersona && user.managingInstitute ? user.managingInstitute.name : `CPF ${user.cpf}`}</p>
+      </div>
+      <div className="flex-1 space-y-5 overflow-y-auto pb-4 scroll-thin">
+        {adminPersona ? null : (
           <>
-            <NavGroup title="Dashboards" items={dash} collapsed={sidebarCollapsed && !isMobile} pending={pending} onNavigate={() => setMobileOpen(false)} />
-            <NavGroup title="Work" items={work} collapsed={sidebarCollapsed && !isMobile} pending={pending} onNavigate={() => setMobileOpen(false)} />
+            <NavGroup title="PRAGATI · PCC" items={pcc} collapsed={rail} pending={unread || pending} onNavigate={() => setMobileOpen(false)} />
+            <NavGroup title={wcMode ? "PRAGATI · Work centre" : "Work centre"} items={wc} collapsed={rail} pending={unread || pending} onNavigate={() => setMobileOpen(false)} />
+            {!wcMode && !pccMode ? (
+              <>
+                <NavGroup title="Dashboards" items={dash} collapsed={rail} pending={pending} onNavigate={() => setMobileOpen(false)} />
+                <NavGroup title="Work" items={work} collapsed={rail} pending={pending} onNavigate={() => setMobileOpen(false)} />
+              </>
+            ) : null}
           </>
-        ) : null}
-        <NavGroup title="Admin" items={admin} collapsed={sidebarCollapsed && !isMobile} pending={pending} onNavigate={() => setMobileOpen(false)} />
+        )}
+        <NavGroup title="Admin" items={admin} collapsed={rail} pending={pending} onNavigate={() => setMobileOpen(false)} />
       </div>
       {!isMobile ? (
         <button
           type="button"
           onClick={() => setCollapsed((value) => !value)}
-          className={cx("m-3 flex h-10 items-center gap-2 rounded-lg text-[13px] text-navy-mute transition-colors hover:bg-white/5 hover:text-white", sidebarCollapsed ? "justify-center" : "px-3")}
-          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className={cx("mx-3 mb-3 inline-flex items-center gap-2 rounded-[12px] px-3 py-2 text-[12.5px] font-semibold text-wc-ink2 hover:bg-white/70", rail && "justify-center px-0")}
+          aria-label={rail ? "Expand navigation" : "Collapse navigation"}
         >
-          {sidebarCollapsed ? <ChevronsRight className="size-4" /> : <><ChevronsLeft className="size-4" /><span>Collapse</span></>}
+          {rail ? <ChevronsRight className="size-4" /> : <><ChevronsLeft className="size-4" /> Collapse</>}
         </button>
       ) : null}
     </nav>
   );
 
   return (
-    <div className="flex min-h-screen bg-bg">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[100] focus:m-3 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2">
+    <div className="wc-theme flex min-h-screen flex-col">
+      <ImpersonationBar />
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[100] focus:m-3 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2">
         Skip to content
       </a>
-      {!isMobile ? <aside className="sticky top-0 h-screen shrink-0 no-print">{sidebar}</aside> : null}
-      {isMobile && mobileOpen ? (
-        <div className="fixed inset-0 z-50 no-print">
-          <div className="absolute inset-0 bg-navy/50" onClick={() => setMobileOpen(false)} aria-hidden />
-          <div className="absolute inset-y-0 left-0">{sidebar}</div>
-        </div>
-      ) : null}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-line bg-surface/90 px-3 backdrop-blur-md sm:px-5 no-print">
-          {isMobile ? (
-            <button type="button" onClick={() => setMobileOpen(true)} className="rounded-lg p-2 text-ink-2 hover:bg-surface-2" aria-label="Open navigation">
-              <Menu className="size-5" />
-            </button>
-          ) : null}
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm text-ink-3">Institute of Production Engineering & Ocean Technology</p>
-          </div>
-          <InstituteSwitch tone="plain" />
-          <button type="button" onClick={toggle} className="rounded-lg p-2 text-ink-2 hover:bg-surface-2" aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
-            {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
+      <header className="no-print sticky top-0 z-30 flex items-center gap-3 border-b border-[var(--wc-line)] px-4 py-2.5 lg:gap-5 lg:px-6" style={{ background: "var(--wc-header)" }}>
+        {isMobile ? (
+          <button type="button" onClick={() => setMobileOpen(true)} className="grid size-9 place-items-center rounded-lg text-wc-ink" aria-label="Open navigation">
+            <Menu className="size-5" />
           </button>
+        ) : null}
+        <div className="flex items-center gap-3">
+          <img src="/brand/ongc-emblem.svg" alt="ONGC" className="h-11 w-11 object-contain" />
+          <span className="hidden h-9 w-px bg-[var(--wc-rule)] sm:block" />
+          <img src="/brand/ongc-wordmark.jpg" alt="ONGC — Energy: Now and Next" className="hidden h-9 w-auto object-contain sm:block" />
+          <span className="hidden h-9 w-px bg-[var(--wc-rule)] md:block" />
+          <div className="leading-tight">
+            <p className="text-[19px] font-bold tracking-[0.12em] text-wc-ink">PRAGATI</p>
+            <p className="text-[11.5px] font-medium text-wc-ink2">IPEOT - ONGC</p>
+          </div>
+          <InstituteSwitch />
+        </div>
+        <div className="ml-auto flex items-center gap-3">
           <div className="relative">
-            <button type="button" onClick={() => setNotifOpen((v) => !v)} className="relative rounded-lg p-2 text-ink-2 hover:bg-surface-2" aria-label="Notifications" aria-expanded={notifOpen}>
-              <Bell className="size-5" />
-              {unread > 0 ? <span className="absolute top-1 right-1 grid h-4 min-w-4 place-items-center rounded-full bg-orange px-1 text-[10px] font-bold text-white dark:text-navy">{unread}</span> : null}
+            <button type="button" onClick={() => setNotifOpen((v) => !v)} className="relative grid size-9 place-items-center rounded-full text-wc-ink hover:bg-white/60" aria-label="Notifications" aria-expanded={notifOpen}>
+              <Bell className="size-5" strokeWidth={1.8} />
+              {unread > 0 ? <span className="absolute -top-0.5 -right-0.5 grid min-w-[17px] place-items-center rounded-full bg-[#e5372a] px-1 text-[10px] leading-[17px] font-bold text-white">{unread}</span> : null}
             </button>
             {notifOpen ? (
-              <div className="absolute right-0 mt-2 w-80 rounded-xl border border-line bg-surface p-2 shadow-pop">
-                <p className="px-2 py-1.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">Notifications</p>
+              <div className="absolute right-0 z-40 mt-2 w-80 rounded-[14px] border border-wc-line bg-white p-2 shadow-wc">
+                <p className="px-2 py-1.5 text-xs font-semibold tracking-wide text-wc-ink3 uppercase">Notifications</p>
                 <ul className="max-h-72 overflow-y-auto scroll-thin">
                   {(notices.data?.data || []).slice(0, 8).map((n) => (
-                    <li key={n.id} className="rounded-lg px-2 py-2 hover:bg-surface-2">
-                      <p className="text-sm font-medium text-ink">{n.title}</p>
-                      {n.body ? <p className="mt-0.5 line-clamp-2 text-xs text-ink-3">{n.body}</p> : null}
+                    <li key={n.id} className="rounded-lg px-2 py-2 hover:bg-wc-yellow-soft">
+                      <p className="text-sm font-medium text-wc-ink">{n.title || "Notification"}</p>
+                      {n.body ? <p className="mt-0.5 line-clamp-2 text-xs text-wc-ink3">{n.body}</p> : null}
                     </li>
                   ))}
-                  {(notices.data?.data || []).length === 0 ? <li className="px-2 py-6 text-center text-sm text-ink-3">No notifications</li> : null}
+                  {(notices.data?.data || []).length === 0 ? <li className="px-2 py-6 text-center text-sm text-wc-ink3">No notifications</li> : null}
                 </ul>
               </div>
             ) : null}
           </div>
           <div className="hidden items-center gap-2 sm:flex">
-            <Avatar name={user.name} size="sm" />
+            <span className="wc-avatar grid size-9 place-items-center rounded-full text-[12.5px] font-bold">{initials(user.name)}</span>
             <div className="min-w-0 leading-tight">
-              <p className="truncate text-sm font-medium text-ink">{user.name}</p>
-              <p className="text-[11px] text-ink-3">CPF {user.cpf}</p>
+              <p className="truncate text-[13px] font-semibold text-wc-ink">{user.name}</p>
+              <p className="text-[11px] text-wc-ink2">CPF {user.cpf}</p>
             </div>
           </div>
-          <button type="button" onClick={() => void logout()} className="rounded-lg p-2 text-ink-2 hover:bg-surface-2" aria-label="Sign out">
+          <button type="button" onClick={() => void logout()} className="grid size-9 place-items-center rounded-full text-wc-ink2 hover:bg-wc-red hover:text-wc-red-ink" aria-label="Sign out">
             <LogOut className="size-5" />
           </button>
-        </header>
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1">
+        {!isMobile ? <aside className={cx("no-print sticky top-[68px] h-[calc(100vh-68px)] shrink-0 border-r border-[var(--wc-line)]", rail ? "w-[76px]" : "w-[264px]")}>{sidebar}</aside> : null}
+        {isMobile && mobileOpen ? (
+          <div className="fixed inset-0 z-50 no-print">
+            <button type="button" className="absolute inset-0 bg-[#3a2a05]/30" onClick={() => setMobileOpen(false)} aria-label="Close navigation" />
+            <aside className="absolute inset-y-0 left-0 w-[272px] overflow-y-auto" style={{ background: "var(--wc-side)" }}>{sidebar}</aside>
+          </div>
+        ) : null}
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 print-full">
           <Outlet />
         </main>

@@ -1,11 +1,12 @@
+import { useMemo } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, ArrowRight, Download, FilePlus2, FileUp, UserCheck } from "lucide-react";
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../../api";
 import { cx } from "../../lib/format";
 import {
   Card,
-  DeptChip,
   Empty,
   Loading,
   PageHead,
@@ -13,7 +14,6 @@ import {
   RigSkyline,
   WC_API,
   btnClass,
-  categoryTone,
   fmtDate,
   fmtShort,
   fmtTime,
@@ -96,6 +96,11 @@ export function WcDashboard() {
   const q = useQuery({ queryKey: ["wc-dashboard"], queryFn: () => api<Dashboard>(`${WC_API}/dashboard`) });
   const d = q.data;
   const wcName = ctx.data?.workCentre?.work_centre_name || "Work centre";
+  const stageChart = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const project of d?.projects || []) counts.set(project.stage_label, (counts.get(project.stage_label) || 0) + 1);
+    return [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+  }, [d?.projects]);
 
   return (
     <>
@@ -122,7 +127,7 @@ export function WcDashboard() {
                 <Legend color="#7fb0dc" label="Short-term" n={d.counts.short_term} />
               </div>
             </Card>
-            <StatCard to="/wc/notifications" title="Action needed from work centre" n={d.counts.actionNeeded} foot="Data / sample / clarification" tone="peach" />
+            <StatCard to="/wc/workspace" title="Action needed from work centre" n={d.counts.actionNeeded} foot="Data / sample / clarification" tone="peach" />
             <StatCard to="/wc/history" title="Completed in last 3 years" n={d.counts.completed3y} foot="Reports available →" tone="green" />
           </div>
 
@@ -174,59 +179,27 @@ export function WcDashboard() {
             )}
           </Card>
 
-          <Card title="Project-wise status — click a project for details, timeline, report & feedback" bodyClass="p-0">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] text-left text-[13px]">
-                <thead>
-                  <tr className="border-b border-wc-line-soft bg-wc-panel text-[11.5px] tracking-wide text-wc-ink3 uppercase">
-                    <th className="px-5 py-2.5 font-semibold">Proposal / project</th>
-                    <th className="px-3 py-2.5 font-semibold">Submitted as</th>
-                    <th className="px-3 py-2.5 font-semibold">IPEOT category</th>
-                    <th className="px-3 py-2.5 font-semibold">Current stage</th>
-                    <th className="px-5 py-2.5" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.projects.map((r) => (
-                    <tr key={r.proposal_id} onClick={() => navigate(`/wc/proposals/${r.proposal_id}`)} className="cursor-pointer border-b border-wc-line-soft last:border-0 hover:bg-wc-yellow-soft/50">
-                      <td className="px-5 py-3">
-                        <p className="font-mono text-[11.5px] font-semibold text-wc-gold">{r.proposal_no}</p>
-                        <p className="font-semibold text-wc-ink">{r.title}</p>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-wc-ink2">
-                          <DeptChip code={r.department_code} label={r.dept_short} />
-                          <span>
-                            {r.type_name} · by {r.by_coordinator ? "Coordinator" : r.submitter_name}
-                          </span>
-                        </p>
-                      </td>
-                      <td className="px-3 py-3">
-                        <Pill tone={r.submitted_as === "AWP" ? "yellow" : "peach"}>{r.submitted_as}</Pill>
-                      </td>
-                      <td className="px-3 py-3">
-                        <Pill tone={categoryTone(r.final_category_code, r.final_category)}>{r.final_category}</Pill>
-                      </td>
-                      <td className="px-3 py-3">
-                        <Pill tone={r.stage_tone} dot>
-                          {r.stage_label}
-                        </Pill>
-                        <p className="mt-1 text-[11.5px] text-wc-ink3">since {fmtShort(r.stage_since)}</p>
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        <span className="font-semibold whitespace-nowrap text-wc-gold">Details →</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!d.projects.length ? <div className="p-5"><Empty>No proposals submitted from this work centre yet.</Empty></div> : null}
-            </div>
-          </Card>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card
+              title="Projects by IPEOT category"
+              right={
+                <Link to="/wc/projects" className="font-semibold text-wc-gold no-underline hover:underline">
+                  Open the project list
+                </Link>
+              }
+            >
+              <CategoryChart scheduled={d.counts.scheduled} unscheduled={d.counts.unscheduled} shortTerm={d.counts.short_term} />
+            </Card>
+            <Card title="Projects by current stage">
+              <StageChart rows={stageChart} />
+            </Card>
+          </div>
 
           <div className="grid gap-4 lg:grid-cols-[1.6fr_1fr]">
             <Card
               title="Latest from IPEOT"
               right={
-                <Link to="/wc/notifications" className="font-semibold text-wc-gold no-underline hover:underline">
+                <Link to="/wc/workspace" className="font-semibold text-wc-gold no-underline hover:underline">
                   View all
                 </Link>
               }
@@ -236,7 +209,7 @@ export function WcDashboard() {
                 <ul>
                   {d.latestFromIpeot.map((n) => (
                     <li key={n.notification_id}>
-                      <Link to={`/wc/notifications?id=${n.notification_id}`} className="flex items-start gap-3 rounded-xl px-3 py-2.5 no-underline hover:bg-wc-yellow-soft/60">
+                      <Link to={`/wc/workspace?id=${n.notification_id}`} className="flex items-start gap-3 rounded-xl px-3 py-2.5 no-underline hover:bg-wc-yellow-soft/60">
                         <Pill tone={notifTone(n.notification_type)} className="mt-0.5">
                           {n.notification_type || "Update"}
                         </Pill>
@@ -279,7 +252,7 @@ function Hero({ cycle, counts }: { cycle: WcCycle | null; counts: Dashboard["cou
   const pct = Math.min(100, Math.max(0, ((now - open) / Math.max(1, close - open)) * 100));
   const closedEarly = cycle.status === "CLOSED" && now < close;
   return (
-    <section className="relative overflow-hidden rounded-[18px] border border-[#f1d98f] shadow-wc" style={{ background: "linear-gradient(115deg,#fff4cf 0%,#fffaf0 55%,#fff1c4 100%)" }}>
+    <section className="relative overflow-hidden rounded-[18px] border border-[var(--wc-card-line)] bg-[var(--wc-card-bg)] shadow-wc">
       <RigSkyline className="pointer-events-none absolute right-0 bottom-0 h-[130px] w-[360px]" opacity={0.55} />
       <div className="relative grid gap-6 p-6 lg:grid-cols-[1.35fr_1fr]">
         <div>
@@ -301,8 +274,8 @@ function Hero({ cycle, counts }: { cycle: WcCycle | null; counts: Dashboard["cou
             )}
           </h2>
           <div className="mt-4">
-            <div className="relative h-2.5 rounded-full bg-[#f6e7bd]">
-              <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#e9b44c] to-[#b4721f]" style={{ width: `${pct}%` }} />
+            <div className="relative h-2.5 rounded-full bg-wc-yellow-soft">
+              <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-wc-yellow to-wc-gold" style={{ width: `${pct}%` }} />
               {now < close ? <span className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-white bg-wc-gold shadow" style={{ left: `${pct}%` }} /> : null}
             </div>
             <div className="mt-1.5 flex justify-between text-[11.5px] text-wc-ink3">
@@ -333,9 +306,49 @@ function Hero({ cycle, counts }: { cycle: WcCycle | null; counts: Dashboard["cou
 
 function Tile({ n, label, accent, warn }: { n: number; label: string; accent?: boolean; warn?: boolean }) {
   return (
-    <div className={cx("rounded-[14px] border bg-white/85 px-4 py-3.5 backdrop-blur-sm", accent ? "border-[#f3cf62]" : "border-wc-line")}>
+    <div className={cx("rounded-[14px] border bg-white px-4 py-3.5", accent ? "border-[var(--wc-cycle-line)]" : "border-wc-line")}>
       <p className={cx("text-[28px] leading-none font-bold tabular-nums", accent ? "text-wc-gold" : warn ? "text-wc-peach-ink" : "text-wc-ink")}>{n}</p>
       <p className="mt-1.5 text-[12px] text-wc-ink2">{label}</p>
+    </div>
+  );
+}
+
+const CATEGORY_COLORS = ["#c98a1e", "#f3a35c", "#7fb0dc"];
+
+function CategoryChart({ scheduled, unscheduled, shortTerm }: { scheduled: number; unscheduled: number; shortTerm: number }) {
+  const data = [
+    { name: "Scheduled (AWP)", value: scheduled },
+    { name: "Unscheduled", value: unscheduled },
+    { name: "Short-term", value: shortTerm },
+  ].filter((item) => item.value > 0);
+  if (!data.length) return <Empty>No projects in this financial year yet.</Empty>;
+  return (
+    <div className="h-56">
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Pie data={data} dataKey="value" nameKey="name" innerRadius={52} outerRadius={78} paddingAngle={2}>
+            {data.map((item, index) => <Cell key={item.name} fill={CATEGORY_COLORS[index % CATEGORY_COLORS.length]} />)}
+          </Pie>
+          <Tooltip />
+        </PieChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function StageChart({ rows }: { rows: { name: string; count: number }[] }) {
+  if (!rows.length) return <Empty>No project is in a stage yet.</Empty>;
+  return (
+    <div className="h-56">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={rows.slice(0, 8)} layout="vertical" margin={{ left: 8, right: 12 }}>
+          <CartesianGrid stroke="#f3ead2" horizontal={false} />
+          <XAxis type="number" allowDecimals={false} tick={{ fill: "#8a7352", fontSize: 11 }} />
+          <YAxis type="category" dataKey="name" width={128} tick={{ fill: "#5c4a2a", fontSize: 11 }} />
+          <Tooltip />
+          <Bar dataKey="count" fill="#e0b000" radius={[0, 6, 6, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   );
 }
@@ -361,7 +374,7 @@ function Legend({ color, label, n }: { color: string; label: string; n: number }
 
 function StatCard({ to, title, n, foot, tone }: { to: string; title: string; n: number; foot: string; tone: "peach" | "green" }) {
   return (
-    <Link to={to} className="group flex flex-col justify-between rounded-[16px] border border-wc-line bg-white p-5 no-underline shadow-wc transition hover:border-[#f3cf62]">
+    <Link to={to} className="group flex flex-col justify-between rounded-[16px] border border-wc-line bg-white p-5 no-underline shadow-wc transition hover:border-[var(--wc-cycle-line)]">
       <p className="text-[13px] font-semibold text-wc-ink">{title}</p>
       <p className={cx("mt-2 text-[34px] leading-none font-bold tabular-nums", tone === "peach" ? "text-wc-peach-ink" : "text-wc-green-ink")}>{n}</p>
       <p className="mt-2 flex items-center gap-1 text-[12.5px] text-wc-ink2 group-hover:text-wc-gold">{foot}</p>
@@ -375,10 +388,10 @@ function QuickAction({ to, icon: Icon, label, primary }: { to: string; icon: typ
       to={to}
       className={cx(
         "flex items-center gap-3 rounded-[12px] border px-4 py-3 text-[13.5px] font-semibold no-underline transition",
-        primary ? "border-transparent bg-gradient-to-b from-[#b4721f] to-[#8e5713] text-white" : "border-wc-line bg-white text-wc-ink hover:bg-wc-yellow-soft",
+        primary ? "wc-btn-primary border-transparent" : "border-wc-line bg-white text-wc-ink hover:bg-wc-yellow-soft",
       )}
     >
-      <Icon className={cx("size-4", primary ? "text-white" : "text-wc-gold")} />
+      <Icon className={cx("size-4", primary ? "text-current" : "text-wc-gold")} />
       <span className="flex-1">{label}</span>
       <ArrowRight className="size-4 opacity-70" />
     </Link>

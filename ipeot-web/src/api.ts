@@ -57,7 +57,7 @@ const labels: Record<string, string> = {
   tac_items_required: "Record a TAC outcome for every study still on the agenda.",
   invalid_kind: "Choose asset, plant, service, or institute.",
   not_a_member: "That institute is not assigned to this CPF.",
-  institute_required: "Choose an institute.",
+  institute_required: "Choose a workflow first.",
   stage_changed: "This case moved on while you were working. The page has been reloaded.",
   initiative_not_found: "Not found / no access.",
   already_claimed: "Another official has already claimed this review.",

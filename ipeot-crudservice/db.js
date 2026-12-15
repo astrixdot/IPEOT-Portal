@@ -86,7 +86,11 @@ export function dbContext() {
           await client.query("BEGIN");
           const user = req.session?.user;
           const ip = req.ip || req.headers["x-forwarded-for"] || "";
-          await client.query("SELECT set_config('app.institute_id', $1, true)", [setting(user?.instituteId)]);
+          const oversees = (user?.roles || []).some((role) => role.code === "SYS_ADMIN" || role.code === "ADMIN");
+          const institute = oversees && req.session?.managingInstituteId && !req.session?.impersonator
+            ? req.session.managingInstituteId
+            : user?.instituteId;
+          await client.query("SELECT set_config('app.institute_id', $1, true)", [setting(institute)]);
           await client.query("SELECT set_config('app.user_id', $1, true)", [setting(user?.id)]);
           await client.query("SELECT set_config('app.client_ip', $1, true)", [setting(ip)]);
           let finished = false;

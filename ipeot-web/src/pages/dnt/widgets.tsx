@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { day } from "./chrome";
 
 export type CatalogueField = {
   page_name: string;
@@ -62,6 +63,7 @@ export type AgendaLine = {
   ciso_status: string | null;
   carried_from_agenda_item_id: number | null;
   decision: string | null;
+  vertical?: string | null;
 };
 
 export function DecisionPanel({ line, onDecide }: { line: AgendaLine; onDecide: (decision: string, remarks: string) => void }) {
@@ -75,7 +77,7 @@ export function DecisionPanel({ line, onDecide }: { line: AgendaLine; onDecide: 
         <h3 className="text-base font-bold text-wc-ink">{line.proposal_no || "Draft"} · {line.title || "Untitled"}</h3>
         {line.carried_from_agenda_item_id ? <span className="rounded-full bg-wc-peach px-2 py-0.5 text-xs font-semibold text-wc-peach-ink">Carried forward</span> : null}
       </header>
-      <p className="mt-1 text-sm text-wc-ink2">Indicative end {line.planned_end || "—"}. CIS {line.cis_status || "not requested"}. CISO {line.ciso_status || "not requested"}.</p>
+      <p className="mt-1 text-sm text-wc-ink2">Indicative end {day(line.planned_end)}. CIS {line.cis_status || "not requested"}. CISO {line.ciso_status || "not requested"}.</p>
       {locked ? <p className="mt-3 text-sm font-semibold text-wc-ink">Recorded: {line.decision}</p> : (
         <form className="mt-3 grid gap-2" onSubmit={(event) => {
           event.preventDefault();
@@ -163,7 +165,7 @@ export function ActionBar({
       <div className="flex flex-wrap gap-2">
         {actions.map((action) => (
           <button key={action.actionCode} className="h-10 rounded-lg bg-wc-gold px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40" type="button" disabled={disabledCodes.includes(action.actionCode)} onClick={() => onAct(action, remarks, crypto.randomUUID())}>
-            {action.actionCode.replaceAll("_", " ")}
+            {action.actionCode === "AGREE_ESCALATE" ? "Agree – send to Chief Digital" : action.actionCode === "AGREE_WITHIN_TOLERANCE" ? "Agree change" : action.actionCode.replaceAll("_", " ")}
           </button>
         ))}
       </div>

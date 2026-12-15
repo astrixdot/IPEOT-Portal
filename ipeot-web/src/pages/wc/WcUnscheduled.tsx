@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileUp, Info, Send } from "lucide-react";
+import { ChevronDown, Download, FileUp, Info, Send } from "lucide-react";
 import { ApiError, api, errorText } from "../../api";
 import { useSession } from "../../auth";
 import { useToast } from "../../lib/toast";
@@ -9,6 +9,18 @@ import { cx } from "../../lib/format";
 import { Banner, Btn, Card, Empty, PageHead, Pill, WC_API, categoryTone, fmtTime, useWcContext } from "./wcui";
 import type { WcProposalRow } from "./WcDashboard";
 import { ProposalForm, coordinatorFrom, draftFromServer, emptyDraft, toPayload, useMasters, type DraftBody } from "./ProposalForm";
+
+function Fold({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  return (
+    <details className="group rounded-[16px] border border-wc-line bg-white shadow-wc">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3.5 text-[14.5px] font-semibold text-wc-ink [&::-webkit-details-marker]:hidden">
+        <span>{title}{typeof count === "number" ? <span className="ml-2 text-[12.5px] font-medium text-wc-ink3">{count}</span> : null}</span>
+        <ChevronDown className="size-4 text-wc-ink3 transition group-open:rotate-180" />
+      </summary>
+      <div className="max-h-80 overflow-y-auto border-t border-wc-line-soft px-5 py-4">{children}</div>
+    </details>
+  );
+}
 
 const PATH = [
   { t: "Coordinator / authorised officer → IPEOT PCC", s: "coordinator notified" },
@@ -130,7 +142,7 @@ export function WcUnscheduled() {
           </Pill>
         }
       />
-      <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
+      <div className="flex flex-col gap-4">
         <div className="flex min-w-0 flex-col gap-4">
           <div className="grid gap-3 md:grid-cols-[1fr_1.3fr]">
             <Card bodyClass="p-4">
@@ -204,23 +216,22 @@ export function WcUnscheduled() {
           </Card>
         </div>
 
-        <div className="flex flex-col gap-4">
-          <Card title="Approval path for this request">
-            <ol className="relative flex flex-col gap-3.5">
-              {PATH.map((s, i) => (
-                <li key={s.t} className="relative flex gap-3">
-                  {i < PATH.length - 1 ? <span className="absolute top-7 left-[13px] h-[calc(100%-12px)] w-0.5 bg-wc-line" /> : null}
-                  <span className={cx("relative z-[1] grid size-7 shrink-0 place-items-center rounded-full text-[12px] font-bold", i === 0 ? "bg-wc-badge text-[#3a2a05]" : "border border-wc-line bg-white text-wc-ink2")}>{i + 1}</span>
-                  <span className="text-[13px] leading-snug">
-                    <b className="block text-wc-ink">{s.t}</b>
-                    <span className="text-wc-ink2">{s.s}</span>
-                  </span>
-                </li>
-              ))}
-            </ol>
-            <p className="mt-4 rounded-xl bg-wc-yellow-soft px-3.5 py-2.5 text-[12.5px] text-[#6b4c00]">You are notified at every step, including the reason if a proposal is returned.</p>
-          </Card>
-          <Card title={`Unscheduled requests from ${wcName} · FY ${list.data?.fyLabel || ""}`} bodyClass="p-2">
+        <Fold title="Approval path for this request">
+          <ol className="relative flex flex-col gap-3.5">
+            {PATH.map((s, i) => (
+              <li key={s.t} className="relative flex gap-3">
+                {i < PATH.length - 1 ? <span className="absolute top-7 left-[13px] h-[calc(100%-12px)] w-0.5 bg-wc-line" /> : null}
+                <span className={cx("relative z-[1] grid size-7 shrink-0 place-items-center rounded-full text-[12px] font-bold", i === 0 ? "bg-wc-badge text-[#3a2a05]" : "border border-wc-line bg-white text-wc-ink2")}>{i + 1}</span>
+                <span className="text-[13px] leading-snug">
+                  <b className="block text-wc-ink">{s.t}</b>
+                  <span className="text-wc-ink2">{s.s}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-4 rounded-xl bg-wc-yellow-soft px-3.5 py-2.5 text-[12.5px] text-[#6b4c00]">You are notified at every step, including the reason if a proposal is returned.</p>
+        </Fold>
+        <Fold title={`Unscheduled requests from ${wcName}${list.data?.fyLabel ? ` · FY ${list.data.fyLabel}` : ""}`} count={items.length}>
             {items.length ? (
               <ul>
                 {items.map((m) => {
@@ -257,8 +268,7 @@ export function WcUnscheduled() {
                 manage in User Access
               </Link>
             </p>
-          </Card>
-        </div>
+        </Fold>
       </div>
     </>
   );

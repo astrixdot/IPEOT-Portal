@@ -193,6 +193,15 @@ async function prepare(client, ctx, row, proposal) {
     );
     if (!department.rows[0]) throw fail(400, "vertical_required");
     proposal.department_id = department.rows[0].department_id;
+    const ownerName = String(ctx.payload?.projectOwner?.name || "").trim();
+    if (ownerName) {
+      await client.query(`DELETE FROM pragati.proposal_officer WHERE proposal_id = $1 AND officer_level = 'PROJECT_OWNER'`, [proposal.proposal_id]);
+      await client.query(
+        `INSERT INTO pragati.proposal_officer (institute_id, proposal_id, officer_level, is_primary, name)
+         VALUES ($1, $2, 'PROJECT_OWNER', false, $3)`,
+        [ctx.instituteId, proposal.proposal_id, ownerName],
+      );
+    }
   }
   if (REVIEW_WORKFLOWS[action]) await requestReview(client, ctx, row, proposal, REVIEW_WORKFLOWS[action]);
   if (REVIEW_RESULT[action] && row.entity_type === "INITIATIVE_REVIEW") {
@@ -779,9 +788,9 @@ export async function createMeeting(client, ctx) {
   );
   if (!committee.rows[0]) throw fail(409, "dgc_committee_missing");
   const meeting = await client.query(
-    `INSERT INTO pragati.tac_meeting (institute_id, committee_id, meeting_no, meeting_date, status, created_by, updated_by)
-     VALUES ($1, $2, $3, $4::date, 'PLANNED', $5, $5) RETURNING meeting_id`,
-    [ctx.instituteId, committee.rows[0].committee_id, ctx.meetingNo, ctx.meetingDate, ctx.userId],
+    `INSERT INTO pragati.tac_meeting (institute_id, committee_id, meeting_no, meeting_date, venue, status, created_by, updated_by)
+     VALUES ($1, $2, $3, $4::date, $5, 'PLANNED', $6, $6) RETURNING meeting_id`,
+    [ctx.instituteId, committee.rows[0].committee_id, ctx.meetingNo, ctx.meetingDate, ctx.venue || null, ctx.userId],
   );
   return { meetingId: meeting.rows[0].meeting_id };
 }

@@ -1,7 +1,12 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, errorText } from "../../api";
+import { cx } from "../../lib/format";
+import { useSession } from "../../auth";
+import { Card, Stepper, Tabs } from "../wc/wcui";
+import { Hero, RowLink, Table, day, stageStep, STAGE_STEPS, waitingWith } from "./chrome";
+import { CoordinatorHome, WcHome } from "./homes";
 import { ActionBar, ChangeRequestForm, DecisionPanel, FormRenderer, type AllowedAction, type CatalogueField } from "./widgets";
 
 const API = "/api/crud/v1";
@@ -14,7 +19,14 @@ type Initiative = {
   stage_code: string | null;
   title: string | null;
   department_id?: number | null;
+  vertical?: string | null;
+  category_name?: string | null;
+  planned_end?: string | null;
   priority?: string | null;
+  open_reviews?: string | null;
+  return_remarks?: string | null;
+  entered_stage_at?: string | null;
+  prior_decision?: string | null;
 };
 
 function useList() {
@@ -28,21 +40,19 @@ function List({ title, stages, empty }: { title: string; stages?: string[]; empt
   const query = useList();
   const rows = (query.data?.initiatives || []).filter((row) => !stages || stages.includes(row.stage_code || ""));
   return (
-    <section>
+    <section className="grid gap-4">
       <h1 className="text-2xl font-bold text-wc-ink">{title}</h1>
-      {query.isLoading ? <p className="mt-3 text-sm text-wc-ink2">Loading…</p> : null}
-      {!rows.length && !query.isLoading ? <p className="mt-3 text-sm text-wc-ink2">{empty}</p> : null}
-      <ul className="mt-4 grid gap-2">
-        {rows.map((row) => (
-          <li key={row.proposal_id}>
-            <Link className="block rounded-2xl border border-wc-line bg-white px-4 py-3" to={`/dnt/initiatives/${row.proposal_id}`}>
-              <span className="font-semibold text-wc-ink">{row.proposal_no || "No number yet"}</span>
-              <span className="ml-2 text-sm text-wc-ink2">{row.title}</span>
-              <span className="ml-2 rounded-full bg-wc-yellow px-2 py-0.5 text-xs font-semibold text-wc-ink">{row.stage_code}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {query.isLoading ? <p className="text-sm text-wc-ink2">Loading…</p> : null}
+      {!rows.length && !query.isLoading ? <p className="text-sm text-wc-ink2">{empty}</p> : null}
+      {rows.length ? (
+        <Card>
+          <Table headers={["DI number", "Initiative", "Vertical", "Stage", "With", "Planned end"]}>
+            {rows.map((row) => (
+              <RowLink key={row.proposal_id} id={row.proposal_id} cells={[row.proposal_no || "No number yet", row.title, row.vertical || "Not assigned", row.stage_code, waitingWith(row.stage_code, row.status), day(row.planned_end)]} />
+            ))}
+          </Table>
+        </Card>
+      ) : null}
     </section>
   );
 }
@@ -78,8 +88,10 @@ export function RegisterPage() {
   return (
     <section>
       <h1 className="text-2xl font-bold text-wc-ink">Register initiative</h1>
-      <p className="mt-1 text-sm text-wc-ink2">The form comes from the D&T catalogue. A number is issued only when you submit.</p>
-      <label className="mt-4 grid max-w-md gap-1 text-sm font-semibold text-wc-ink">Category
+      <p className="mt-1 text-sm text-wc-ink2">Draft · no number yet. A DI number and an acknowledgement are issued only when you submit.</p>
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div>
+      <label className="grid max-w-md gap-1 text-sm font-semibold text-wc-ink">Category
         <select aria-label="Category" className="h-10 rounded-lg border border-wc-line px-2" value={category} onChange={(event) => setCategory(event.target.value)}>
           {(catalogue.data?.categories || []).map((item) => <option key={item.category_code} value={item.category_code}>{item.category_name}</option>)}
         </select>
@@ -87,17 +99,127 @@ export function RegisterPage() {
       <div className="mt-4">
         <FormRenderer fields={catalogue.data?.fields || []} values={values} onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))} />
       </div>
-      {message ? <p className="mt-3 text-sm text-wc-ink">{message}</p> : null}
-      <button type="button" className="mt-4 h-10 rounded-lg bg-wc-gold px-4 font-semibold text-white" onClick={() => save.mutate()}>Save draft</button>
+      </div>
+      <Card title="Submission">
+        <ul className="grid gap-1 text-sm">
+          {(catalogue.data?.fields || []).filter((field) => field.required).map((field) => (
+            <li key={field.field_key} className={values[field.field_key]?.trim() ? "text-[#2f7d32]" : "text-wc-ink2"}>{values[field.field_key]?.trim() ? "Done" : "Needed"} · {field.label}</li>
+          ))}
+        </ul>
+        <p className="mt-3 text-[12.5px] text-wc-ink2">Save the draft here. Submit it from the initiative, which is when the number is issued. A return creates the next version.</p>
+        {message ? <p className="mt-3 text-sm text-wc-ink">{message}</p> : null}
+        <button type="button" className="mt-4 h-10 rounded-lg bg-wc-gold px-4 font-semibold text-white" disabled={save.isPending} onClick={() => save.mutate()}>Save draft</button>
+      </Card>
+      </div>
     </section>
   );
 }
 
 export function MinePage() { return <List title="My initiatives" empty="You have no initiatives in your scope." />; }
-export function BaselinePage() { return <List title="Agree baseline" stages={["BASELINE"]} empty="No baseline is waiting for the work centre." />; }
-export function ChangesPage() { return <List title="Agree change request" stages={["EXECUTION", "UAT"]} empty="No agreed initiative is ready for a change." />; }
-export function ScrutinyPage() { return <List title="Scrutiny queue" stages={["DNT_SCRUTINY"]} empty="The scrutiny queue is empty." />; }
-export function AssignPage() { return <List title="Assign to vertical" stages={["DNT_ASSIGN"]} empty="Nothing is waiting to be assigned." />; }
+export function BaselinePage() { return <AgreementsPage initial="baseline" />; }
+export function ChangesPage() { return <AgreementsPage initial="change" />; }
+export function ScrutinyPage() { return <CoordinatorHome />; }
+export function AssignPage() { return <CoordinatorHome initial="assign" />; }
+export function RoleHome() {
+  const permissions = useSession().data?.user?.permissions || [];
+  if (permissions.includes("DNT_SUBMIT")) return <WcHome />;
+  if (permissions.includes("DNT_SCRUTINY")) return <CoordinatorHome />;
+  if (permissions.includes("CD_APPROVE")) return <PortfolioPage title="Portfolio dashboard" />;
+  if (permissions.includes("DGC_DECIDE")) return <DgcPage />;
+  if (permissions.includes("CIS_REVIEW")) return <CisPage />;
+  if (permissions.includes("CISO_REVIEW")) return <CisoPage />;
+  if (permissions.includes("REVIEW_REQUEST")) return <AssessPage />;
+  return <PortfolioPage />;
+}
+
+function AgreementsPage({ initial }: { initial: "baseline" | "change" }) {
+  const queryClient = useQueryClient();
+  const list = useList();
+  const [tab, setTab] = useState(initial);
+  const baselines = (list.data?.initiatives || []).filter((row) => row.stage_code === "BASELINE");
+  const changes = (list.data?.initiatives || []).filter((row) => ["EXECUTION", "UAT"].includes(row.stage_code || ""));
+  const rows = tab === "baseline" ? baselines : changes;
+  const [id, setId] = useState<number | null>(null);
+  const selected = id ?? rows[0]?.proposal_id ?? null;
+  const detail = useQuery({
+    enabled: selected != null,
+    queryKey: ["dnt-initiative", selected],
+    queryFn: () => api<Detail>(`${API}/dnt/initiatives/${selected}`),
+  });
+  const actions = useQuery({
+    enabled: selected != null,
+    queryKey: ["dnt-actions", selected],
+    queryFn: () => api<{ actions: AllowedAction[] }>(`${API}/dnt/initiatives/${selected}/actions`),
+  });
+  const [checked, setChecked] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const plan = (detail.data?.plans || []).find((item) => item.baseline_no === 1) || detail.data?.plans?.[0];
+  const milestones = (detail.data?.milestones || []).filter((item) => !plan || item.plan_id === plan.plan_id);
+  const openChange = (detail.data?.changes || []).find((item) => ["PENDING_WC", "PENDING_CD", "DRAFT"].includes(item.status));
+  async function act(action: AllowedAction, remarks: string, key: string) {
+    try {
+      await api(`${API}/dnt/initiatives/${selected}/actions`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ action: action.actionCode, remarks }) });
+      setNotice(null);
+      await queryClient.invalidateQueries({ queryKey: ["dnt-initiatives"] });
+      await queryClient.invalidateQueries({ queryKey: ["dnt-initiative", selected] });
+    } catch (err) { setNotice(errorText(err)); }
+  }
+  return (
+    <div className="grid gap-4">
+      <header>
+        <h1 className="text-2xl font-bold text-wc-ink">Agreements</h1>
+        <p className="mt-1 text-sm text-wc-ink2">Plans and timeline changes that need your agreement as the work-centre IT coordinator.</p>
+      </header>
+      <Tabs value={tab} onChange={(next) => { setTab(next); setId(null); }} items={[{ id: "baseline", label: "Baseline to agree", count: baselines.length }, { id: "change", label: "Change requests", count: changes.length }]} />
+      <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <Card title="Waiting">
+          <ul className="grid gap-2">
+            {rows.map((row) => (
+              <li key={row.proposal_id}>
+                <button type="button" className="text-left text-sm font-semibold text-wc-ink" onClick={() => setId(row.proposal_id)}>{row.proposal_no || "No number yet"}<span className="block font-normal text-wc-ink2">{row.title}</span></button>
+              </li>
+            ))}
+          </ul>
+          {!rows.length ? <p className="text-sm text-wc-ink2">Nothing is waiting.</p> : null}
+        </Card>
+        {selected && detail.data ? (
+          <div className="grid gap-4">
+            <Card title={detail.data.title || "Initiative"} right={<span>{detail.data.proposal_no}</span>}>
+              {tab === "baseline" ? (
+                <>
+                  <p className="mb-3 text-sm text-wc-ink2">Baseline {plan?.baseline_no ?? "—"} · {plan?.status || "draft"} · ends {day(plan?.planned_end)}. Milestones owned by the work centre are commitments. Check them before agreeing.</p>
+                  <Table headers={["Milestone", "Planned end", "Gate"]}>
+                    {milestones.map((item) => (
+                      <tr key={item.milestone_name} className="border-t border-wc-line"><td className="px-3 py-2">{item.milestone_name}</td><td className="px-3 py-2">{day(item.planned_end)}</td><td className="px-3 py-2">{item.is_deployment_gate ? "●" : ""}</td></tr>
+                    ))}
+                  </Table>
+                  {!milestones.length ? <p className="mt-2 text-sm text-wc-ink2">The vertical has not saved milestones on this plan.</p> : null}
+                  <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} /> Timelines were discussed with the vertical team and the work centre can meet its milestones.</label>
+                </>
+              ) : (
+                <div className="grid gap-2 text-sm">
+                  <p>Cumulative delay <b className={Number(openChange?.cumulative_delay_days) > 30 ? "text-[#9b2c2c]" : ""}>{openChange?.cumulative_delay_days ?? "—"}</b> days · route {openChange?.route || "—"} · {openChange?.status || "no open change"}</p>
+                  <p className="text-wc-ink2">{openChange?.reason || "Open the initiative to see the request."}</p>
+                  {Number(openChange?.cumulative_delay_days) > 30 ? <p className="rounded-lg bg-wc-peach px-3 py-2">This goes to Chief Digital after you agree.</p> : null}
+                </div>
+              )}
+            </Card>
+            <Card title="Your decision">
+              <ActionBar
+                actions={actions.data?.actions || []}
+                notice={notice}
+                disabledCodes={tab === "baseline" && !checked ? ["AGREE"] : []}
+                onAct={(action, remarks, key) => void act(action, remarks, key)}
+              />
+              <p className="mt-2 text-[12.5px] text-wc-ink2">Agree makes baseline 1 the agreed plan and execution starts. A change within 30 cumulative days is agreed here. Above 30 days the agreement sends it to Chief Digital.</p>
+            </Card>
+          </div>
+        ) : <p className="text-sm text-wc-ink2">{selected ? "Loading…" : "Choose an initiative."}</p>}
+      </div>
+    </div>
+  );
+}
+
 export function ApprovalsPage() { return <List title="Approval inbox" stages={["CD_APPROVE"]} empty="Chief Digital has nothing waiting." />; }
 export function EscalationsPage() {
   const query = useQuery({ queryKey: ["dnt-portfolio"], queryFn: () => api<{ portfolio: { proposal_id?: number; di_number?: string; title?: string; open_change_requests?: number }[] }>(`${API}/dnt/portfolio`) });
@@ -123,8 +245,10 @@ export function ExecutionPage() { return <List title="Execution tracker" stages=
 export function AssessPage() { return <List title="Assessment workspace" stages={["VERTICAL_ASSESS"]} empty="No initiative is with the vertical for assessment." />; }
 
 export function PortfolioPage({ title = "Portfolio" }: { title?: string }) {
+  const [params] = useSearchParams();
+  const term = (params.get("q") || "").trim().toLowerCase();
   const query = useQuery({ queryKey: ["dnt-portfolio"], queryFn: () => api<{ portfolio: Record<string, unknown>[] }>(`${API}/dnt/portfolio`) });
-  const rows = query.data?.portfolio || [];
+  const rows = (query.data?.portfolio || []).filter((row) => !term || `${row.di_number || ""} ${row.title || ""}`.toLowerCase().includes(term));
   return (
     <section>
       <h1 className="text-2xl font-bold text-wc-ink">{title}</h1>
@@ -153,29 +277,172 @@ export function DashboardPage() { return <PortfolioPage title="Portfolio dashboa
 
 export function MeetingsPage() {
   const queryClient = useQueryClient();
-  const query = useQuery({ queryKey: ["dnt-meetings"], queryFn: () => api<{ meetings: { meeting_id: number; meeting_no: string; meeting_date: string; status: string }[] }>(`${API}/dnt/meetings`) });
+  const meetings = useQuery({ queryKey: ["dnt-meetings"], queryFn: () => api<{ meetings: { meeting_id: number; meeting_no: string; meeting_date: string; venue: string | null; status: string; line_count: number }[]; members: string[] }>(`${API}/dnt/meetings`) });
+  const list = useQuery({ queryKey: ["dnt-initiatives"], queryFn: () => api<{ initiatives: Initiative[] }>(`${API}/dnt/initiatives`) });
+  const [open, setOpen] = useState(false);
   const [meetingNo, setMeetingNo] = useState("");
   const [meetingDate, setMeetingDate] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
+  const [venue, setVenue] = useState("Corporate D&T, New Delhi");
+  const [toast, setToast] = useState<string | null>(null);
+  const rows = list.data?.initiatives || [];
+  const pool = rows.filter((row) => row.stage_code === "AWAITING_DGC");
+  const blocked = rows.filter((row) => row.stage_code === "VERTICAL_ASSESS");
+  const returning = pool.filter((row) => row.prior_decision).length;
+  const frozen = [...(meetings.data?.meetings || [])].filter((meeting) => meeting.status === "FROZEN").sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date)))[0];
+  const upcoming = [...(meetings.data?.meetings || [])].filter((meeting) => meeting.status === "PLANNED").sort((a, b) => String(a.meeting_date).localeCompare(String(b.meeting_date)))[0] || frozen;
   async function create() {
+    if (!meetingDate) { setToast("Choose the meeting date."); return; }
+    if (!meetingNo.trim()) { setToast("Enter the meeting number."); return; }
     try {
-      await api(`${API}/dnt/meetings`, { method: "POST", body: JSON.stringify({ meetingNo, meetingDate }) });
-      setMessage("Meeting created.");
+      await api(`${API}/dnt/meetings`, { method: "POST", body: JSON.stringify({ meetingNo, meetingDate, venue }) });
+      setOpen(false);
+      setToast(`${meetingNo} created as PLANNED.`);
       await queryClient.invalidateQueries({ queryKey: ["dnt-meetings"] });
-    } catch (err) { setMessage(errorText(err)); }
+    } catch (err) { setToast(errorText(err)); }
+  }
+  async function freeze(id: number, no: string) {
+    if (!pool.length) { setToast("Pool is empty – nothing to freeze."); return; }
+    if (!window.confirm(`Freeze agenda of ${no}? ${pool.length} case(s) in the pool move to this meeting. Cases joining later go to the next meeting.`)) return;
+    try {
+      await api(`${API}/dnt/meetings/${id}/freeze`, { method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() } });
+      setToast(`${no} frozen with ${pool.length} lines.`);
+      await queryClient.invalidateQueries({ queryKey: ["dnt-meetings"] });
+      await queryClient.invalidateQueries({ queryKey: ["dnt-initiatives"] });
+    } catch (err) { setToast(errorText(err)); }
+  }
+  async function cancel(id: number, no: string, status: string) {
+    if (!window.confirm(`Cancel ${no}?${status === "FROZEN" ? " Undecided lines return to the pool." : ""}`)) return;
+    try {
+      await api(`${API}/dnt/meetings/${id}/cancel`, { method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() } });
+      setToast(`${no} cancelled.`);
+      await queryClient.invalidateQueries({ queryKey: ["dnt-meetings"] });
+      await queryClient.invalidateQueries({ queryKey: ["dnt-initiatives"] });
+    } catch (err) { setToast(errorText(err)); }
   }
   return (
     <section>
-      <h1 className="text-2xl font-bold text-wc-ink">DGC meetings</h1>
-      <form className="mt-4 flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void create(); }}>
-        <input aria-label="Meeting number" className="h-10 rounded-lg border border-wc-line px-2" placeholder="Meeting number" value={meetingNo} onChange={(event) => setMeetingNo(event.target.value)} />
-        <input aria-label="Meeting date" type="date" className="h-10 rounded-lg border border-wc-line px-2" value={meetingDate} onChange={(event) => setMeetingDate(event.target.value)} />
-        <button className="h-10 rounded-lg bg-wc-gold px-3 font-semibold text-white" type="submit">Create meeting</button>
-      </form>
-      {message ? <p className="mt-2 text-sm">{message}</p> : null}
-      <ul className="mt-4 grid gap-2">
-        {(query.data?.meetings || []).map((meeting) => (
-          <li key={meeting.meeting_id}><Link className="block rounded-2xl border border-wc-line bg-white px-4 py-3" to={`/dnt/meetings/${meeting.meeting_id}`}>{meeting.meeting_no} · {meeting.meeting_date} · {meeting.status}</Link></li>
+      <div className="mb-4 flex items-start gap-3">
+        <h1 className="dnt-title mb-0">DGC pool & meetings</h1>
+        <span className="flex-1" />
+        <button type="button" className="dnt-btn" onClick={() => setOpen(true)}>＋ Create DGC meeting</button>
+      </div>
+      <section className="dnt-hero">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="dnt-pill">AWAITING-DGC POOL</span>
+            <span className="text-[13px] text-[var(--dnt-mut)]">cases that passed the CIS / CISO gate</span>
+          </div>
+          <h2>{pool.length} cases ready for the next DGC</h2>
+          <p className="mb-3.5 text-[13.5px] text-[var(--dnt-mut)]">Freezing a meeting’s agenda takes every case in the pool at that moment. Cases joining later go to the following meeting. DGC meeting frequency is not fixed; meetings are created here.</p>
+          {upcoming ? <span className="dnt-chip info">Next: {upcoming.meeting_no} · {upcoming.status === "PLANNED" ? "planned" : upcoming.status.toLowerCase()} · {day(upcoming.meeting_date)}</span> : null}
+        </div>
+        <div className="dnt-tiles">
+          <div className="dnt-tile"><div className="v">{pool.length}</div><div className="l">in pool</div></div>
+          <div className="dnt-tile"><div className="v">{returning}</div><div className="l">returning (clarified / postponed)</div></div>
+          <div className="dnt-tile"><div className="v dark">{frozen?.line_count || 0}</div><div className="l">on frozen agenda{frozen ? ` ${frozen.meeting_no}` : ""}</div></div>
+          <div className="dnt-tile"><div className="v">{blocked.length}</div><div className="l">blocked at gate</div></div>
+        </div>
+      </section>
+      <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+        <div>
+          <div className="dnt-card">
+            <h3 className="mb-2 text-[15px] font-bold">In the pool</h3>
+            <table className="dnt-table">
+              <thead><tr><th>DI number</th><th>Initiative</th><th>Vertical</th><th>Gate passed</th><th>History</th></tr></thead>
+              <tbody>
+                {pool.map((row) => (
+                  <tr key={row.proposal_id}>
+                    <td className="dnt-mono">{row.proposal_no || "—"}</td>
+                    <td>{row.title}</td>
+                    <td>{row.vertical || "—"}</td>
+                    <td>{day(row.entered_stage_at)}</td>
+                    <td>{row.prior_decision ? <span className="dnt-chip warn">{row.prior_decision.replaceAll("_", " ")}</span> : "—"}</td>
+                  </tr>
+                ))}
+                {!pool.length ? <tr><td colSpan={5} className="text-[var(--dnt-mut)]">The pool is empty.</td></tr> : null}
+              </tbody>
+            </table>
+          </div>
+          <div className="dnt-card mt-4">
+            <h3 className="mb-2 text-[15px] font-bold">Not yet in pool – blocked at gate</h3>
+            <table className="dnt-table">
+              <thead><tr><th>DI number</th><th>Initiative</th><th>Vertical</th><th>Still open</th></tr></thead>
+              <tbody>
+                {blocked.map((row) => (
+                  <tr key={row.proposal_id}>
+                    <td className="dnt-mono">{row.proposal_no || "—"}</td>
+                    <td>{row.title}</td>
+                    <td>{row.vertical || "—"}</td>
+                    <td>{row.open_reviews ? <span className="dnt-chip warn">{row.open_reviews}</span> : "—"}</td>
+                  </tr>
+                ))}
+                {!blocked.length ? <tr><td colSpan={4} className="text-[var(--dnt-mut)]">Nothing is blocked at the gate.</td></tr> : null}
+              </tbody>
+            </table>
+            <p className="dnt-note"><b>20</b> Information only – the coordinator can follow up but cannot push a case past the gate.</p>
+          </div>
+        </div>
+        <div className="dnt-card">
+          <h3 className="mb-2 text-[15px] font-bold">DGC meetings</h3>
+          {(meetings.data?.meetings || []).map((meeting) => (
+            <div key={meeting.meeting_id} className="dnt-arow">
+              <span className={`dnt-tag${meeting.status === "HELD" || meeting.status === "COMPLETED" ? " ok" : meeting.status === "CANCELLED" ? " bad" : ""}`}>{meeting.status === "PLANNED" ? "PLANNED" : meeting.status}</span>
+              <div className="min-w-0 flex-1">
+                <b>{meeting.meeting_no}</b>
+                <div className="text-[12.5px] text-[var(--dnt-mut)]">{day(meeting.meeting_date)}{meeting.line_count ? ` · ${meeting.line_count} agenda line${meeting.line_count === 1 ? "" : "s"}` : ""}{meeting.venue ? ` · ${meeting.venue}` : ""}</div>
+              </div>
+              {meeting.status === "PLANNED" ? (
+                <>
+                  <button type="button" className="dnt-btn sm" onClick={() => void freeze(meeting.meeting_id, meeting.meeting_no)}>Freeze agenda</button>
+                  <button type="button" className="dnt-btn-dan sm" onClick={() => void cancel(meeting.meeting_id, meeting.meeting_no, meeting.status)}>Cancel</button>
+                </>
+              ) : null}
+              {meeting.status === "FROZEN" ? (
+                <>
+                  <Link className="dnt-btn-sec sm" to={`/dnt/meetings/${meeting.meeting_id}`}>Open</Link>
+                  <button type="button" className="dnt-btn-dan sm" onClick={() => void cancel(meeting.meeting_id, meeting.meeting_no, meeting.status)}>Cancel</button>
+                </>
+              ) : null}
+            </div>
+          ))}
+          {open ? (
+            <form className="mt-3 border-t border-[var(--dnt-line)] pt-2.5" onSubmit={(event) => { event.preventDefault(); void create(); }}>
+              <b>New meeting</b>
+              <label className="mt-2 block text-[12.5px] text-[var(--dnt-mut)]" htmlFor="mNo">Meeting number</label>
+              <input id="mNo" aria-label="Meeting number" value={meetingNo} onChange={(event) => setMeetingNo(event.target.value)} />
+              <label className="mt-2 block text-[12.5px] text-[var(--dnt-mut)]" htmlFor="mDate">Date</label>
+              <input id="mDate" aria-label="Meeting date" type="date" value={meetingDate} onChange={(event) => setMeetingDate(event.target.value)} />
+              <label className="mt-2 block text-[12.5px] text-[var(--dnt-mut)]" htmlFor="mVenue">Venue</label>
+              <input id="mVenue" aria-label="Venue" value={venue} onChange={(event) => setVenue(event.target.value)} />
+              <p className="mt-2 text-[12.5px] text-[var(--dnt-mut)]">Members from the DGC role: {(meetings.data?.members || []).join(", ") || "none assigned"}</p>
+              <div className="mt-2.5 flex gap-2">
+                <button className="dnt-btn sm" type="submit">Create</button>
+                <button className="dnt-btn-sec sm" type="button" onClick={() => setOpen(false)}>Cancel</button>
+              </div>
+            </form>
+          ) : null}
+          <p className="dnt-note"><b>21</b> <b>Freeze agenda</b> moves every pooled case onto this meeting. Once frozen, decisions are taken on the DGC meeting screen. <b>Cancel</b> after freeze returns undecided lines to the pool.</p>
+        </div>
+      </div>
+      {toast ? <p role="status" className="dnt-toast">{toast}</p> : null}
+    </section>
+  );
+}
+
+export function NotificationsPage() {
+  const query = useQuery({ queryKey: ["dnt-notifications"], queryFn: () => api<{ notifications: { notification_id: number; subject: string | null; body: string | null; status: string; created_at: string }[] }>(`${API}/dnt/notifications`) });
+  const rows = query.data?.notifications || [];
+  return (
+    <section>
+      <h1 className="dnt-title">Notifications</h1>
+      {!rows.length ? <p className="text-[13.5px] text-[var(--dnt-mut)]">No notifications.</p> : null}
+      <ul className="grid gap-2">
+        {rows.map((row) => (
+          <li key={row.notification_id} className="dnt-card">
+            <b>{row.subject || "Notification"}</b>
+            <p className="text-[13px] text-[var(--dnt-mut)]">{row.body}</p>
+            <p className="text-[12px] text-[var(--dnt-mut)]">{day(row.created_at)} · {row.status}</p>
+          </li>
         ))}
       </ul>
     </section>
@@ -231,6 +498,8 @@ export function DgcPage() {
   });
   const portfolio = useQuery({ queryKey: ["dnt-portfolio"], queryFn: () => api<{ portfolio: Record<string, unknown>[] }>(`${API}/dnt/portfolio`) });
   const [message, setMessage] = useState<string | null>(null);
+  const [vertical, setVertical] = useState("");
+  const [which, setWhich] = useState("");
   async function decide(lineId: number, decision: string, remarks: string) {
     try {
       await api(`${API}/dnt/meetings/${frozen?.meeting_id}/items/${lineId}/decision`, {
@@ -244,36 +513,70 @@ export function DgcPage() {
       setMessage(err instanceof ApiError && err.code === "stage_changed" ? errorText(err) : errorText(err));
     }
   }
+  const lines = meeting.data?.items || [];
+  const verticals = [...new Set(lines.map((line) => line.vertical).filter(Boolean))] as string[];
+  const shown = lines.filter((line) => (!vertical || line.vertical === vertical) && (which === "open" ? !line.decision : which === "done" ? Boolean(line.decision) : true));
+  const running = (portfolio.data?.portfolio || []).filter((row) => ["EXECUTION", "UAT", "DEPLOYMENT"].includes(String(row.workflow_stage)));
+  const over = running.filter((row) => Number(row.cumulative_delay_days) > 30).length;
   return (
-    <section>
-      <h1 className="text-2xl font-bold text-wc-ink">DGC meeting</h1>
-      <label className="mt-3 grid max-w-md gap-1 text-sm font-semibold text-wc-ink">Meeting
-        <select aria-label="Meeting" className="h-10 rounded-lg border border-wc-line px-2" value={frozen?.meeting_id ?? ""} onChange={(event) => setMeetingId(Number(event.target.value))}>
-          {frozenMeetings.map((item) => <option key={item.meeting_id} value={item.meeting_id}>{item.meeting_no}</option>)}
-        </select>
-      </label>
-      <div className="mt-3 flex gap-2">
-        <button type="button" className="rounded-full bg-white px-3 py-1 text-sm font-semibold" onClick={() => setTab("agenda")}>Frozen agenda</button>
-        <button type="button" className="rounded-full bg-white px-3 py-1 text-sm font-semibold" onClick={() => setTab("execution")}>In execution</button>
-      </div>
-      {message ? <p role="alert" className="mt-3 text-sm">{message}</p> : null}
+    <section className="grid gap-4">
+      <Hero
+        kicker={frozen ? "Agenda frozen" : "No frozen agenda"}
+        title="DGC meeting"
+        text="Each line is decided on its own. Remarks are required for every decision except Cleared. A line can be decided once."
+        actions={
+          <label className="grid gap-1 text-sm font-semibold text-wc-ink">Meeting
+            <select aria-label="Meeting" className="h-10 rounded-lg border border-wc-line bg-white px-2" value={frozen?.meeting_id ?? ""} onChange={(event) => setMeetingId(Number(event.target.value))}>
+              {frozenMeetings.map((item) => <option key={item.meeting_id} value={item.meeting_id}>{item.meeting_no}</option>)}
+            </select>
+          </label>
+        }
+        tiles={[
+          { value: lines.length, label: "lines on the agenda" },
+          { value: lines.filter((line) => line.decision).length, label: "decided", tone: "dark" },
+          { value: lines.filter((line) => line.carried_from_agenda_item_id).length, label: "returning cases" },
+          { value: over, label: "projects over 30 days" },
+        ]}
+      />
+      <Tabs value={tab} onChange={setTab} items={[{ id: "agenda", label: "Frozen agenda", count: lines.length }, { id: "execution", label: "In execution", count: running.length }]} />
+      {message ? <p role="alert" className="text-sm">{message}</p> : null}
       {tab === "agenda" ? (
-        <div className="mt-4 grid gap-3">
-          {(meeting.data?.items || []).map((line) => (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap gap-2">
+            <select aria-label="Vertical" className="h-10 rounded-lg border border-wc-line px-2" value={vertical} onChange={(event) => setVertical(event.target.value)}>
+              <option value="">All verticals</option>
+              {verticals.map((name) => <option key={name}>{name}</option>)}
+            </select>
+            <select aria-label="Lines" className="h-10 rounded-lg border border-wc-line px-2" value={which} onChange={(event) => setWhich(event.target.value)}>
+              <option value="">All lines</option>
+              <option value="open">Undecided</option>
+              <option value="done">Decided</option>
+            </select>
+          </div>
+          {shown.map((line) => (
             <DecisionPanel key={line.agenda_item_id} line={line} onDecide={(decision, remarks) => void decide(line.agenda_item_id, decision, remarks)} />
           ))}
-          {!meeting.data?.items?.length ? <p className="text-sm text-wc-ink2">No frozen agenda is open.</p> : null}
+          {!shown.length ? <p className="text-sm text-wc-ink2">No frozen agenda line matches.</p> : null}
         </div>
       ) : (
-        <ul className="mt-4 grid gap-2">
-          {!portfolio.data?.portfolio?.length ? <li className="text-sm text-wc-ink2">No project is in execution.</li> : null}
-          {(portfolio.data?.portfolio || []).filter((row) => ["EXECUTION", "UAT", "DEPLOYMENT"].includes(String(row.workflow_stage))).map((row, index) => (
-            <li key={index} className="rounded-2xl border border-wc-line bg-white px-4 py-3 text-sm">
-              <b>{String(row.di_number || "—")}</b> {String(row.title || "")}
-              <span className="block text-wc-ink2">Baseline {String(row.planned_end || "—")} · forecast {String(row.forecast_end || "—")} · slippage <span className={Number(row.cumulative_delay_days) > 30 ? "font-bold text-[#9b2c2c]" : ""}>{String(row.cumulative_delay_days ?? "—")}</span> · open changes {String(row.open_change_requests ?? 0)}</span>
-            </li>
-          ))}
-        </ul>
+        <Card title="Portfolio in execution">
+          <Table headers={["DI number", "Initiative", "Vertical", "Stage", "Baseline end", "Forecast", "Slip", "Open change", "CIS", "CISO"]}>
+            {running.map((row, index) => (
+              <tr key={index} className="border-t border-wc-line text-sm">
+                <td className="px-3 py-2">{String(row.di_number || "—")}</td>
+                <td className="px-3 py-2">{String(row.title || "")}</td>
+                <td className="px-3 py-2">{String(row.vertical || "—")}</td>
+                <td className="px-3 py-2">{String(row.workflow_stage || "")}</td>
+                <td className="px-3 py-2">{day(String(row.planned_end || ""))}</td>
+                <td className="px-3 py-2">{day(String(row.forecast_end || ""))}</td>
+                <td className={cx("px-3 py-2", Number(row.cumulative_delay_days) > 30 && "font-bold text-[#9b2c2c]")}>{String(row.cumulative_delay_days ?? "—")}</td>
+                <td className="px-3 py-2">{String(row.open_change_requests ?? 0)}</td>
+                <td className="px-3 py-2">{String(row.cis_status || "—")}</td>
+                <td className="px-3 py-2">{String(row.ciso_status || "—")}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
       )}
     </section>
   );
@@ -282,7 +585,11 @@ export function DgcPage() {
 export function ReviewQueue({ kind }: { kind: "CIS" | "CISO" }) {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ["dnt-reviews", kind], queryFn: () => api<{ reviews: { review_id: number; review_type: string; proposal_no: string | null; title: string | null; status: string; phase: string; assigned_to_user_id: number | null }[] }>(`${API}/dnt/reviews?type=${kind}`) });
+  const session = useSession();
+  const [queueTab, setQueueTab] = useState<"open" | "mine">("open");
   const rows = (query.data?.reviews || []).filter((review) => review.review_type === kind);
+  const mineId = session.data?.user?.id;
+  const visible = rows.filter((review) => queueTab === "mine" ? String(review.assigned_to_user_id || "") === String(mineId || "") : !review.assigned_to_user_id);
   const [findings, setFindings] = useState("");
   const [conditions, setConditions] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -315,11 +622,12 @@ export function ReviewQueue({ kind }: { kind: "CIS" | "CISO" }) {
   return (
     <section>
       <h1 className="text-2xl font-bold text-wc-ink">{kind} review queue</h1>
-      <p className="mt-1 text-sm text-wc-ink2">Unassigned reviews are visible to every {kind} official. A claimed review stays with that official.</p>
+      <p className="mt-1 text-sm text-wc-ink2">An unclaimed review is visible to every {kind} official. After you claim it, only you see it and act on it. Release puts it back.</p>
+      <div className="mt-3"><Tabs value={queueTab} onChange={setQueueTab} items={[{ id: "open", label: "Unclaimed", count: rows.filter((review) => !review.assigned_to_user_id).length }, { id: "mine", label: "My reviews", count: rows.filter((review) => String(review.assigned_to_user_id || "") === String(mineId || "")).length }]} /></div>
       {message ? <p className="mt-2 text-sm">{message}</p> : null}
-      {!rows.length && !query.isLoading ? <p className="mt-3 text-sm text-wc-ink2">The {kind} queue is empty.</p> : null}
+      {!visible.length && !query.isLoading ? <p className="mt-3 text-sm text-wc-ink2">{queueTab === "mine" ? "You have not claimed a review." : "Nothing is waiting to be claimed."}</p> : null}
       <ul className="mt-4 grid gap-3">
-        {rows.map((review) => (
+        {visible.map((review) => (
           <li key={review.review_id} className="rounded-2xl border border-wc-line bg-white p-4">
             <p className="font-semibold">{review.proposal_no || "Draft"} · {review.title}</p>
             <p className="text-sm text-wc-ink2">{review.assigned_to_user_id ? "Claimed" : "In the queue"} · {review.status}</p>
@@ -388,16 +696,16 @@ export function ChangePage() {
 }
 
 type Detail = Initiative & {
-  versions: { version_id: number; version_no: number; title: string | null; scope_of_work: string | null; change_reason: string | null }[];
+  versions: { version_id: number; version_no: number; title: string | null; scope_of_work: string | null; problem_statement?: string | null; change_reason: string | null }[];
   plans: { plan_id: number; baseline_no: number; revision_no: number; status: string; planned_end: string | null }[];
   milestones: { plan_id: number; milestone_name: string; planned_end: string | null; status: string; is_deployment_gate: boolean }[];
   reviews: { review_id: number; review_type: string; phase?: string; status: string; confidentiality: string; restricted?: boolean; findings?: string | null }[];
   decisions: { meeting_no: string; decision: string | null; remarks: string | null; carried_from_agenda_item_id: number | null }[];
   documents: { document_id: number; title?: string; confidentiality: string; restricted?: boolean }[];
-  events: { action_code: string; remarks: string | null; from_stage: string | null; to_stage: string | null }[];
+  events: { action_code: string; remarks: string | null; from_stage: string | null; to_stage: string | null; performed_at?: string | null }[];
   workstreams: { stream: string; status: string | null }[];
   clarifications: { clarification_id: number; question: string; response: string | null; status: string }[];
-  changes: { change_request_id: number; route: string; status: string; cumulative_delay_days: number }[];
+  changes: { change_request_id: number; route: string; status: string; cumulative_delay_days: number; reason?: string | null }[];
 };
 
 export function InitiativePage() {
@@ -407,6 +715,8 @@ export function InitiativePage() {
   const actions = useQuery({ queryKey: ["dnt-actions", id], queryFn: () => api<{ actions: AllowedAction[] }>(`${API}/dnt/initiatives/${id}/actions`) });
   const [notice, setNotice] = useState<string | null>(null);
   const [planEnd, setPlanEnd] = useState("2027-06-30");
+  const [planRows, setPlanRows] = useState<{ name: string; end: string; gate: boolean }[]>([{ name: "Build", end: "2027-06-30", gate: false }]);
+  const [detailTab, setDetailTab] = useState<"overview" | "plan" | "dgc" | "versions" | "timeline">("overview");
   const [departmentId, setDepartmentId] = useState("");
   const [cisOfficial, setCisOfficial] = useState("");
   const [cisoOfficial, setCisoOfficial] = useState("");
@@ -471,7 +781,8 @@ export function InitiativePage() {
     }
   }
   async function savePlan() {
-    await api(`${API}/dnt/initiatives/${id}/plan`, { method: "PUT", body: JSON.stringify({ plannedEnd: planEnd, milestones: [{ code: "BUILD", name: "Build", plannedEnd: planEnd }] }) });
+    const rows = planRows.filter((row) => row.name.trim());
+    await api(`${API}/dnt/initiatives/${id}/plan`, { method: "PUT", body: JSON.stringify({ plannedEnd: rows[rows.length - 1]?.end || planEnd, milestones: rows.map((row, index) => ({ code: `M${index + 1}`, name: row.name, plannedEnd: row.end, isDeploymentGate: row.gate })) }) });
     setNotice("Indicative plan saved.");
     await queryClient.invalidateQueries({ queryKey: ["dnt-initiative", id] });
   }
@@ -482,7 +793,8 @@ export function InitiativePage() {
     <section className="grid gap-4">
       <header>
         <h1 className="text-2xl font-bold text-wc-ink">{data.proposal_no || "No number yet"}</h1>
-        <p className="text-sm text-wc-ink2">{data.title} · {data.stage_code} · {data.status}</p>
+        <p className="text-sm text-wc-ink2">{data.title} · {data.stage_code} · {data.status}{data.priority ? ` · ${data.priority}` : ""}{data.vertical ? ` · ${data.vertical}` : ""}</p>
+        <div className="mt-4"><Stepper steps={STAGE_STEPS} current={stageStep(data.stage_code)} compact /></div>
         <div className="mt-2 flex flex-wrap gap-2">
           {(data.workstreams || []).map((stream) => <span key={stream.stream} className="rounded-full bg-wc-yellow px-2 py-0.5 text-xs font-semibold">{stream.stream} {stream.status || ""}</span>)}
         </div>
@@ -498,10 +810,21 @@ export function InitiativePage() {
       {(data.stage_code === "VERTICAL_ASSESS" || data.stage_code === "VERTICAL_CLARIFY") ? (
         <section className="rounded-2xl border border-wc-line bg-white p-4">
           <h2 className="font-bold">Indicative plan</h2>
-          <label className="mt-2 grid max-w-xs gap-1 text-sm font-semibold">Milestone end
-            <input aria-label="Milestone end" type="date" className="h-10 rounded-lg border border-wc-line px-2" value={planEnd} onChange={(event) => setPlanEnd(event.target.value)} />
-          </label>
-          <button type="button" className="mt-2 h-10 rounded-lg bg-wc-gold px-3 font-semibold text-white" onClick={() => void savePlan()}>Save plan</button>
+          <p className="mt-1 text-sm text-wc-ink2">At least one milestone is required before Send to DGC. Tick Gate for a milestone that must be complete before go-live.</p>
+          <table className="mt-3 min-w-full text-left text-sm">
+            <thead className="text-wc-ink2"><tr><th className="py-1">Milestone</th><th>Planned end</th><th>Gate</th></tr></thead>
+            <tbody>
+              {planRows.map((row, index) => (
+                <tr key={index}>
+                  <td className="py-1 pr-2"><input aria-label="Milestone name" className="h-10 w-full rounded-lg border border-wc-line px-2" value={row.name} onChange={(event) => setPlanRows((current) => current.map((item, at) => at === index ? { ...item, name: event.target.value } : item))} /></td>
+                  <td className="py-1 pr-2"><input aria-label="Milestone end" type="date" className="h-10 rounded-lg border border-wc-line px-2" value={row.end} onChange={(event) => { setPlanEnd(event.target.value); setPlanRows((current) => current.map((item, at) => at === index ? { ...item, end: event.target.value } : item)); }} /></td>
+                  <td><input aria-label="Deployment gate" type="checkbox" checked={row.gate} onChange={(event) => setPlanRows((current) => current.map((item, at) => at === index ? { ...item, gate: event.target.checked } : item))} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button type="button" className="mt-2 h-9 rounded-lg border border-wc-line px-3 text-sm font-semibold" onClick={() => setPlanRows((current) => [...current, { name: "", end: planEnd, gate: false }])}>Add milestone</button>
+          <button type="button" className="ml-2 mt-2 h-10 rounded-lg bg-wc-gold px-3 font-semibold text-white" onClick={() => void savePlan()}>Save plan</button>
           <p className="mt-2 text-sm text-wc-ink2">A save during clarification creates a new indicative version. Gate status is the open preliminary reviews.</p>
           <ul className="mt-2 text-sm">{data.reviews.map((review) => <li key={review.review_id}>{review.review_type} {review.phase} {review.status}</li>)}</ul>
         </section>
@@ -541,33 +864,60 @@ export function InitiativePage() {
         ) : null}
         <ActionBar actions={allowed} disabledCodes={openPreliminary.length ? ["SEND_TO_DGC"] : []} notice={notice} onAct={(action, remarks, key) => void act(action, remarks, key)} />
       </section>
-      <section className="grid gap-3 md:grid-cols-2">
-        <div className="rounded-2xl border border-wc-line bg-white p-4">
-          <h2 className="font-bold">Versions</h2>
-          <ul className="mt-2 text-sm">{data.versions.map((version) => <li key={version.version_id}>v{version.version_no} {version.title}</li>)}</ul>
+      <Tabs value={detailTab} onChange={setDetailTab} items={[
+        { id: "overview", label: "Overview" },
+        { id: "plan", label: "Plan baselines" },
+        { id: "dgc", label: "DGC history" },
+        { id: "versions", label: "Versions" },
+        { id: "timeline", label: "Timeline" },
+      ]} />
+      <section hidden={detailTab !== "overview"} className="rounded-2xl border border-wc-line bg-white p-4">
+        <h2 className="font-bold">Initiative</h2>
+        <p className="mt-2 text-sm">Acknowledgement {data.acknowledgement_no || "not issued"}</p>
+        <p className="mt-1 text-sm">{current?.problem_statement || current?.scope_of_work || "The case text is on the version."}</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <p className="rounded-xl bg-wc-yellow-soft px-3 py-2 text-sm"><b className="block text-[11px] uppercase text-wc-ink2">Baselines</b>{data.plans.length}</p>
+          <p className="rounded-xl bg-wc-yellow-soft px-3 py-2 text-sm"><b className="block text-[11px] uppercase text-wc-ink2">Open changes</b>{(data.changes || []).filter((item) => !["APPROVED", "REJECTED"].includes(item.status)).length}</p>
+          <p className="rounded-xl bg-wc-yellow-soft px-3 py-2 text-sm"><b className="block text-[11px] uppercase text-wc-ink2">Latest cumulative slip</b>{data.changes?.[data.changes.length - 1]?.cumulative_delay_days ?? "—"}</p>
         </div>
-        <div className="rounded-2xl border border-wc-line bg-white p-4">
-          <h2 className="font-bold">Plan baselines</h2>
-          <ul className="mt-2 text-sm">{data.plans.map((plan) => <li key={plan.plan_id}>Baseline {plan.baseline_no} rev {plan.revision_no} · {plan.status} · {String(plan.planned_end || "").slice(0, 10)}</li>)}</ul>
-        </div>
+      </section>
+      <section hidden={detailTab !== "plan"} className="rounded-2xl border border-wc-line bg-white p-4">
+        <h2 className="font-bold">Plan baselines</h2>
+        <table className="mt-2 min-w-full text-left text-sm">
+          <thead className="text-wc-ink2"><tr><th className="py-1">Baseline</th><th>Status</th><th>End</th><th>Milestones</th></tr></thead>
+          <tbody>
+            {data.plans.map((plan) => (
+              <tr key={plan.plan_id} className="border-t border-wc-line">
+                <td className="py-2">{plan.baseline_no === 0 ? "Indicative" : `Baseline ${plan.baseline_no}`} rev {plan.revision_no}</td>
+                <td>{plan.status}</td>
+                <td>{day(plan.planned_end)}</td>
+                <td>{data.milestones.filter((item) => item.plan_id === plan.plan_id).map((item) => `${item.milestone_name} ${day(item.planned_end)}${item.is_deployment_gate ? " ●" : ""}`).join(", ") || "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
       <section className="rounded-2xl border border-wc-line bg-white p-4">
         <h2 className="font-bold">Reviews</h2>
         <ul className="mt-2 text-sm">
-          {data.reviews.map((review) => <li key={review.review_id}>{review.restricted ? `${review.review_type} restricted — locked` : `${review.review_type} ${review.status} ${review.findings || ""}`}</li>)}
+          {data.reviews.map((review) => <li key={review.review_id}>{review.restricted ? `${review.review_type} restricted — locked` : `${review.review_type} ${review.phase || ""} ${review.status} ${review.findings || ""}`}</li>)}
         </ul>
       </section>
-      <section className="rounded-2xl border border-wc-line bg-white p-4">
+      <section hidden={detailTab !== "dgc"} className="rounded-2xl border border-wc-line bg-white p-4">
         <h2 className="font-bold">DGC history</h2>
-        <ul className="mt-2 text-sm">{data.decisions.map((row, index) => <li key={index}>{row.meeting_no}: {row.decision || "pending"} {row.carried_from_agenda_item_id ? "(carried forward)" : ""}</li>)}</ul>
+        <ul className="mt-2 text-sm">{data.decisions.map((row, index) => <li key={index}>{row.meeting_no}: {row.decision || "pending"} {row.remarks || ""} {row.carried_from_agenda_item_id ? "(carried forward)" : ""}</li>)}</ul>
       </section>
       <section className="rounded-2xl border border-wc-line bg-white p-4">
         <h2 className="font-bold">Documents</h2>
         <ul className="mt-2 text-sm">{data.documents.map((doc) => <li key={doc.document_id}>{doc.restricted ? "Restricted — locked. No file can be downloaded." : doc.title}</li>)}</ul>
       </section>
-      <section className="rounded-2xl border border-wc-line bg-white p-4">
+      <section hidden={detailTab !== "versions"} className="rounded-2xl border border-wc-line bg-white p-4">
+        <h2 className="font-bold">Versions</h2>
+        <ul className="mt-2 text-sm">{data.versions.map((version) => <li key={version.version_id}>v{version.version_no} {version.title} {version.change_reason || ""}</li>)}</ul>
+      </section>
+      <section hidden={detailTab !== "timeline"} className="rounded-2xl border border-wc-line bg-white p-4">
         <h2 className="font-bold">Timeline</h2>
-        <ol className="mt-2 text-sm">{data.events.map((event, index) => <li key={index}>{event.action_code} {event.from_stage || ""} → {event.to_stage || ""} {event.remarks || ""}</li>)}</ol>
+        <ol className="mt-2 text-sm">{data.events.map((event, index) => <li key={index}>{day(event.performed_at)} {event.action_code} {event.from_stage || ""} → {event.to_stage || ""} {event.remarks || ""}</li>)}</ol>
       </section>
       {data.stage_code === "DEPLOYMENT" ? (
         <section className="rounded-2xl border border-wc-line bg-white p-4">
