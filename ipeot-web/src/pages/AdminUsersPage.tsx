@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorText } from "../api";
 import { can } from "../access";
@@ -29,12 +29,16 @@ export function AdminUsersPage() {
     queryFn: () => api<{ data: WorkCentre[] }>("/api/crud/v1/admin/work-centres"),
   });
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [roleCode, setRoleCode] = useState("L3");
+  const [roleCode, setRoleCode] = useState("");
   const [scope, setScope] = useState("global");
   const [departmentId, setDepartmentId] = useState("");
   const [workCentreId, setWorkCentreId] = useState("");
   const [message, setMessage] = useState("");
   const selected = users.data?.data.find((user) => user.id === selectedId) ?? users.data?.data[0];
+  useEffect(() => {
+    const codes = roles.data?.data.map((role) => role.code) ?? [];
+    if (codes.length && !codes.includes(roleCode)) setRoleCode(codes[0]);
+  }, [roles.data, roleCode]);
 
   const assign = useMutation({
     mutationFn: () => {

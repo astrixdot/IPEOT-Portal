@@ -7,10 +7,13 @@ import {
   Building2,
   CalendarRange,
   ChevronDown,
+  ChevronsLeft,
+  ChevronsRight,
   ClipboardList,
   FileBarChart,
   FolderKanban,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu,
   ScrollText,
@@ -25,6 +28,8 @@ import { api } from "../api";
 import { useSession } from "../auth";
 import { cx, initials } from "../lib/format";
 import { Count, RigSkyline } from "../pages/wc/wcui";
+import { ImpersonationBar } from "./ImpersonationBar";
+import { InstituteSwitch } from "./InstituteSwitch";
 
 type BadgeKey = "inbox" | "actions";
 type NavItem = { to: string; label: string; icon: typeof Bell; end?: boolean; badgeKey?: BadgeKey; divider?: boolean };
@@ -38,7 +43,8 @@ const NAV: NavItem[] = [
   { to: "/pcc/reports", label: "Reports & Closure", icon: FileBarChart, divider: true },
   { to: "/pcc/mis", label: "MIS", icon: ScrollText },
   { to: "/pcc/knowledge", label: "Knowledge & AI", icon: Sparkles, divider: true },
-  { to: "/pcc/work-centres", label: "Work Centres", icon: Building2 },
+  { to: "/pcc/work-centres", label: "Work Centres", icon: Building2, divider: true },
+  { to: "/pcc/masters", label: "Master data", icon: LayoutGrid },
   { to: "/pcc/notifications", label: "Notifications", icon: Bell },
   { to: "/pcc/audit", label: "Audit Trail", icon: Shield },
 ];
@@ -51,6 +57,7 @@ export function PccShell() {
   const queryClient = useQueryClient();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("pragati-side-collapsed") === "1");
   const [helpOpen, setHelpOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -79,6 +86,13 @@ export function PccShell() {
     return () => document.removeEventListener("mousedown", onDoc);
   }, [menuOpen]);
 
+  function toggleNav() {
+    setCollapsed((value) => {
+      localStorage.setItem("pragati-side-collapsed", value ? "0" : "1");
+      return !value;
+    });
+  }
+
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
     queryClient.clear();
@@ -101,13 +115,13 @@ export function PccShell() {
     ? new Date(cycle.submission_close_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     : null;
 
-  const sidebar = (
-    <nav aria-label="PCC navigation" className="relative flex h-full flex-col overflow-x-hidden overflow-y-auto px-3 pt-4 pb-0 scroll-thin">
-      <p className="mx-1 mb-3 text-[11px] leading-snug text-wc-ink2">
+  const sidebar = (rail: boolean) => (
+    <nav aria-label="PCC navigation" className={cx("relative flex h-full flex-col overflow-x-hidden overflow-y-auto pt-4 pb-0 scroll-thin", rail ? "px-2" : "px-3")}>
+      <p className={cx("mx-1 mb-3 text-[11px] leading-snug text-wc-ink2", rail && "sr-only")}>
         <b className="tracking-[0.12em] text-wc-ink">PRAGATI</b> · ONGC
         <span className="block text-wc-ink3">Project Approval, Governance, Allocation, Tracking & Implementation</span>
       </p>
-      <div className="mx-1 mb-4 rounded-[14px] border border-[#f1dc9c] bg-white/70 px-3.5 py-3 shadow-[0_1px_2px_rgb(150_100_20/0.06)]">
+      <div className={cx("mx-1 mb-4 rounded-[14px] border border-[var(--wc-card-line)] bg-[var(--wc-card-bg)] px-3.5 py-3", rail && "hidden")}>
         <p className="text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">PCC</p>
         <p className="mt-0.5 text-[15px] font-bold text-wc-ink">AWP Cell</p>
         <p className="text-[12px] text-wc-ink2">Coordinator</p>
@@ -121,54 +135,66 @@ export function PccShell() {
               <NavLink
                 to={item.to}
                 end={item.end}
+                title={item.label}
                 className={({ isActive }) =>
                   cx(
-                    "flex items-center gap-3 rounded-[12px] px-3 py-2.5 text-[13.5px] no-underline transition",
-                    isActive ? "bg-wc-yellow font-semibold text-wc-ink shadow-[0_4px_14px_-8px_rgb(200_150_30/0.8)]" : "text-wc-ink2 hover:bg-white/60",
+                    "relative flex items-center gap-3 rounded-[12px] py-2.5 text-[13.5px] no-underline transition",
+                    rail ? "justify-center px-2" : "px-3",
+                    isActive ? "wc-nav-on" : "text-wc-ink2 hover:bg-[var(--wc-nav-hover)]",
                   )
                 }
               >
                 <Icon className="size-[18px] shrink-0 text-[#6b5320]" strokeWidth={1.8} />
-                <span className="flex-1 whitespace-nowrap">{item.label}</span>
-                {badge ? <Count n={badge} /> : null}
+                {rail ? <span className="sr-only">{item.label}</span> : <span className="flex-1 whitespace-nowrap">{item.label}</span>}
+                {!rail && badge ? <Count n={badge} /> : null}
+                {rail && badge ? <i className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-wc-gold" /> : null}
               </NavLink>
-              {item.divider ? <hr className="mx-3 my-2 border-0 border-t border-[#f0d995]" /> : null}
+              {item.divider ? <hr className={cx("my-2 border-0 border-t border-[#f0d995]", rail ? "mx-1" : "mx-3")} /> : null}
             </li>
           );
         })}
       </ul>
-      <div className={cx("mx-1 mt-5 rounded-[14px] border px-3.5 py-3", cycle ? "border-[#f3cf62] bg-wc-yellow-soft" : "border-wc-line bg-white/70")}>
-        <p className="text-[12px] font-semibold text-wc-ink">{cycle ? cycle.title : "No open AWP cycle"}</p>
-        <p className="text-[12px] text-wc-ink2">{cycle ? `Closes ${close} · ${cycle.days_left} day${cycle.days_left === 1 ? "" : "s"} left` : "Open a cycle when the next AWP is called"}</p>
-      </div>
-      <div className="mx-1 mt-3 flex flex-col gap-1.5 text-[12px]">
-        <button type="button" onClick={() => setHelpOpen(true)} className="inline-flex items-center gap-2 text-left font-medium text-wc-gold hover:underline">
-          <BookOpen className="size-3.5" /> Help & user manual
+      {rail ? null : (
+        <div className={cx("mx-1 mt-5 rounded-[14px] border px-3.5 py-3", cycle ? "border-[var(--wc-cycle-line)] bg-[var(--wc-cycle-bg)]" : "border-wc-line bg-white")}>
+          <p className="text-[12px] font-semibold text-wc-ink">{cycle ? cycle.title : "No open AWP cycle"}</p>
+          <p className="text-[12px] text-wc-ink2">{cycle ? `Closes ${close} · ${cycle.days_left} day${cycle.days_left === 1 ? "" : "s"} left` : "Open a cycle when the next AWP is called"}</p>
+        </div>
+      )}
+      <div className={cx("mx-1 mt-3 flex flex-col gap-1.5 text-[12px]", rail && "items-center")}>
+        <button type="button" onClick={() => setHelpOpen(true)} className={cx("inline-flex items-center gap-2 text-left font-medium text-wc-gold hover:underline", rail && "justify-center")} title="Help & user manual">
+          <BookOpen className="size-3.5" /> {rail ? <span className="sr-only">Help & user manual</span> : "Help & user manual"}
         </button>
-        <span className="inline-flex items-center gap-2 text-wc-ink3">
-          <ShieldCheck className="size-3.5" /> Signed in via ONGC SSO · 2FA
-        </span>
+        {rail ? null : (
+          <span className="inline-flex items-center gap-2 text-wc-ink3">
+            <ShieldCheck className="size-3.5" /> Signed in via ONGC SSO · 2FA
+          </span>
+        )}
       </div>
       <div className="min-h-[24px] flex-1" />
-      <RigSkyline className="pointer-events-none -mx-3 mt-2 w-[calc(100%+24px)]" />
+      <button type="button" onClick={toggleNav} className={cx("mx-1 mb-2 hidden items-center gap-2 rounded-[12px] px-3 py-2 text-[12.5px] font-semibold text-wc-ink2 hover:bg-white/70 lg:inline-flex", rail && "justify-center px-0")} aria-label={rail ? "Expand navigation" : "Collapse navigation"}>
+        {rail ? <ChevronsRight className="size-4" /> : <><ChevronsLeft className="size-4" /> Collapse</>}
+      </button>
+      {rail ? null : <RigSkyline className="pointer-events-none -mx-3 mt-2 w-[calc(100%+24px)]" />}
     </nav>
   );
 
   return (
     <div className="wc-theme flex min-h-screen flex-col">
-      <header className="no-print sticky top-0 z-30 flex items-center gap-3 px-4 py-2.5 backdrop-blur-[2px] lg:gap-5 lg:px-6" style={{ background: "linear-gradient(90deg, rgb(255 236 170 / 0.92), rgb(255 243 205 / 0.92) 45%, rgb(255 233 160 / 0.92))" }}>
+      <ImpersonationBar />
+      <header className="no-print sticky top-0 z-30 flex items-center gap-3 border-b border-[var(--wc-line)] px-4 py-2.5 shadow-[0_2px_12px_rgb(20_35_50/0.04)] lg:gap-5 lg:px-6" style={{ background: "var(--wc-header)" }}>
         <button type="button" className="grid size-9 place-items-center rounded-lg text-wc-ink lg:hidden" onClick={() => setNavOpen(true)} aria-label="Open navigation">
           <Menu className="size-5" />
         </button>
         <div className="flex items-center gap-3">
-          <img src="/brand/ongc-emblem.svg" alt="ONGC" className="h-11 w-11 rounded-md object-contain shadow-sm" />
-          <span className="hidden h-9 w-px bg-[#e2c77e] sm:block" />
+          <img src="/brand/ongc-emblem.svg" alt="ONGC" className="h-11 w-11 object-contain" />
+          <span className="hidden h-9 w-px bg-[var(--wc-rule)] sm:block" />
           <img src="/brand/ongc-wordmark.jpg" alt="ONGC — Energy: Now and Next" className="hidden h-9 w-auto object-contain sm:block" />
-          <span className="hidden h-9 w-px bg-[#e2c77e] md:block" />
+          <span className="hidden h-9 w-px bg-[var(--wc-rule)] md:block" />
           <div className="leading-tight">
             <p className="text-[19px] font-bold tracking-[0.12em] text-wc-ink">PRAGATI</p>
             <p className="text-[11.5px] font-medium text-wc-ink2">PCC · ONGC</p>
           </div>
+          <InstituteSwitch />
         </div>
         <form onSubmit={search} className="mx-auto hidden max-w-[460px] min-w-[200px] flex-1 md:block">
           <label className="flex h-10 items-center gap-2.5 rounded-full border border-[#f3e2b0] bg-white/95 px-4 shadow-[0_2px_10px_-6px_rgb(150_100_20/0.5)]">
@@ -202,7 +228,7 @@ export function PccShell() {
           </NavLink>
           <div className="relative" ref={menuRef}>
             <button type="button" onClick={() => setMenuOpen((v) => !v)} className="flex items-center gap-2.5 rounded-full py-1 pr-1 pl-1 hover:bg-white/50" aria-haspopup="menu" aria-expanded={menuOpen}>
-              <span className="grid size-9 place-items-center rounded-full bg-gradient-to-b from-[#a0661e] to-[#7d4c12] text-[12.5px] font-bold text-white">{initials(user?.name || "PCC")}</span>
+              <span className="wc-avatar grid size-9 place-items-center rounded-full text-[12.5px] font-bold">{initials(user?.name || "PCC")}</span>
               <span className="hidden text-left leading-tight sm:block">
                 <span className="block text-[13px] font-semibold text-wc-ink">{user?.name || "PCC Officer"}</span>
                 <span className="block text-[11px] text-wc-ink2">Coordinator · AWP Cell</span>
@@ -232,7 +258,7 @@ export function PccShell() {
       </header>
 
       <div className="flex min-h-0 flex-1 gap-0 px-0 pb-4 lg:gap-3 lg:pr-4">
-        <aside className="no-print sticky top-[64px] hidden h-[calc(100vh-64px-16px)] w-[264px] shrink-0 lg:block">{sidebar}</aside>
+        <aside className={cx("no-print sticky top-[64px] hidden h-[calc(100vh-64px-16px)] shrink-0 transition-[width] duration-200 lg:block", collapsed ? "w-[76px]" : "w-[264px]")}>{sidebar(collapsed)}</aside>
         {navOpen ? (
           <div className="fixed inset-0 z-50 lg:hidden">
             <button type="button" className="absolute inset-0 bg-[#3a2a05]/30" onClick={() => setNavOpen(false)} aria-label="Close navigation" />
@@ -240,7 +266,7 @@ export function PccShell() {
               <button type="button" className="absolute top-3 right-3 z-10 grid size-8 place-items-center rounded-lg text-wc-ink" onClick={() => setNavOpen(false)} aria-label="Close">
                 <X className="size-5" />
               </button>
-              {sidebar}
+              {sidebar(false)}
             </aside>
           </div>
         ) : null}
@@ -300,7 +326,7 @@ function HelpDrawer({ onClose }: { onClose: () => void }) {
               </ol>
             </section>
           ))}
-          <p className="rounded-xl bg-wc-yellow-soft px-4 py-3 text-[12.5px] text-[#6b4c00]">Login is through ONGC SSO (domain / CPF + 2FA).</p>
+          <p className="rounded-xl bg-wc-yellow-soft px-4 py-3 text-[12.5px] text-wc-gold-d">Login is through ONGC SSO (domain / CPF + 2FA).</p>
         </div>
       </aside>
     </div>

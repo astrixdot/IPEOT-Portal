@@ -25,8 +25,8 @@ export type WcCycle = {
   is_open: boolean;
 };
 
-export function useWcContext() {
-  return useQuery({ queryKey: ["wc-context"], queryFn: () => api<WcContext>("/api/crud/v1/wc/context"), staleTime: 30_000 });
+export function useWcContext(enabled = true) {
+  return useQuery({ queryKey: ["wc-context"], queryFn: () => api<WcContext>("/api/crud/v1/wc/context"), staleTime: 30_000, enabled });
 }
 
 export const WC_API = "/api/crud/v1/wc";
@@ -82,9 +82,9 @@ export function isoDay(v: string | Date | null | undefined) {
 }
 
 export const wcInput =
-  "h-10 w-full rounded-[10px] border border-wc-line bg-white px-3 text-[13.5px] text-wc-ink outline-none transition placeholder:text-wc-ink3 focus:border-[#d9a441] focus:ring-2 focus:ring-[#ffe49a] disabled:bg-wc-line-soft/60 disabled:text-wc-ink2";
+  "h-10 w-full rounded-[10px] border border-wc-line bg-white px-3 text-[13.5px] text-wc-ink outline-none transition placeholder:text-wc-ink3 focus:border-wc-gold focus:ring-2 focus:ring-wc-yellow disabled:bg-wc-line-soft/60 disabled:text-wc-ink2";
 export const wcTextarea =
-  "min-h-[84px] w-full rounded-[10px] border border-wc-line bg-white px-3 py-2.5 text-[13.5px] leading-relaxed text-wc-ink outline-none transition placeholder:text-wc-ink3 focus:border-[#d9a441] focus:ring-2 focus:ring-[#ffe49a]";
+  "min-h-[84px] w-full rounded-[10px] border border-wc-line bg-white px-3 py-2.5 text-[13.5px] leading-relaxed text-wc-ink outline-none transition placeholder:text-wc-ink3 focus:border-wc-gold focus:ring-2 focus:ring-wc-yellow";
 
 export function Field({ label, req, hint, children, className }: { label: string; req?: boolean; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -112,9 +112,9 @@ export function Btn({ variant = "outline", className, children, ...rest }: Butto
 export function btnClass(variant: BtnVariant = "outline") {
   return cx(
     "inline-flex h-10 items-center justify-center gap-2 rounded-[11px] px-4 text-[13.5px] font-semibold whitespace-nowrap no-underline transition disabled:cursor-not-allowed disabled:opacity-50",
-    variant === "primary" && "bg-gradient-to-b from-[#b4721f] to-[#8e5713] text-white shadow-[0_6px_14px_-6px_rgb(142_87_19/0.7)] hover:from-[#a9691a] hover:to-[#7f4c0f]",
-    variant === "outline" && "border border-[#ecd9a8] bg-white text-wc-ink shadow-[0_1px_2px_rgb(150_100_20/0.08)] hover:bg-wc-yellow-soft",
-    variant === "soft" && "bg-wc-yellow text-wc-ink hover:bg-[#ffdb7a]",
+    variant === "primary" && "wc-btn-primary shadow-[0_3px_10px_-6px_rgb(0_0_0/0.35)] hover:brightness-95",
+    variant === "outline" && "border border-wc-line bg-white text-wc-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)] hover:bg-wc-yellow-soft",
+    variant === "soft" && "bg-wc-yellow text-wc-ink hover:brightness-95",
     variant === "ghost" && "text-wc-gold hover:bg-wc-yellow-soft",
     variant === "danger" && "border border-[#f3c9c4] bg-white text-wc-red-ink hover:bg-wc-red",
   );
@@ -280,9 +280,9 @@ export function PageHead({ crumbs, title, sub, right }: { crumbs: { label: strin
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
         {right}
-        <button type="button" onClick={() => navigate("/wc/notifications")} className={cx(btnClass("outline"), "h-9 px-3")}>
+        <button type="button" onClick={() => navigate("/wc/workspace")} className={cx(btnClass("outline"), "h-9 px-3")}>
           <Bell className="size-4 text-wc-gold" />
-          Notifications
+          Workspace
           {unread ? <Count n={unread} /> : null}
         </button>
       </div>

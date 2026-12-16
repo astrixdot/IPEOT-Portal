@@ -35,7 +35,7 @@ const labels: Record<string, string> = {
   invalid_study: "Choose a study from the catalogue.",
   already_submitted: "This proposal has already been submitted.",
   invalid_action: "That action is not available at this step.",
-  remarks_required: "Enter a remark when you send a proposal back or reject it.",
+  remarks_required: "Remarks are required for this decision.",
   task_closed: "This review has already been completed.",
   invalid_year: "Enter a year from 2020 to 2100.",
   invalid_window: "The closing date must be after the opening date.",
@@ -56,6 +56,12 @@ const labels: Record<string, string> = {
   not_published: "The AWP has not been published yet.",
   tac_items_required: "Record a TAC outcome for every study still on the agenda.",
   invalid_kind: "Choose asset, plant, service, or institute.",
+  not_a_member: "That institute is not assigned to this CPF.",
+  institute_required: "Choose a workflow first.",
+  stage_changed: "This case moved on while you were working. The page has been reloaded.",
+  initiative_not_found: "Not found / no access.",
+  already_claimed: "Another official has already claimed this review.",
+  already_decided: "This agenda line already has a decision.",
 };
 
 export function errorText(err: unknown) {

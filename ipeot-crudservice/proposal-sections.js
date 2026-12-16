@@ -21,8 +21,8 @@ export async function loadForm(client, instituteId, categoryCode) {
             f.field_id, f.field_key, f.name AS field_name, f.label, f.field_type, f.placeholder,
             f.required AS field_required, f.default_value, f.options, f.position AS field_position, f.version_column
      FROM master.form_page pg
-     JOIN master.form_section s ON s.page_id = pg.page_id
-     JOIN master.form_field f ON f.section_id = s.section_id
+     JOIN master.form_section s ON s.page_id = pg.page_id AND s.institute_id = pg.institute_id
+     JOIN master.form_field f ON f.section_id = s.section_id AND f.institute_id = pg.institute_id
      WHERE pg.institute_id = $1
        AND ($2::text IS NULL OR $2 = ANY (pg.applies_to))
      ORDER BY pg.position, s.position, f.position`,
@@ -34,13 +34,27 @@ export async function loadForm(client, instituteId, categoryCode) {
         `SELECT field_id, column_key, name, label, column_type, placeholder, required, default_value,
                 options, position, formula, width, alignment, validation_rules, notes
          FROM master.form_field_column
-         WHERE field_id = ANY ($1::bigint[])
+         WHERE institute_id = $2 AND field_id = ANY ($1::bigint[])
          ORDER BY position`,
-        [fieldIds],
+        [fieldIds, instituteId],
       )).rows
     : [];
   return { fields: rows, columns };
 }
+
+const VERSION_COLUMNS = new Set([
+  "title",
+  "problem_statement",
+  "scope_of_work",
+  "expected_deliverables",
+  "background_reasons",
+  "envisaged_benefit",
+  "urgency_justification",
+  "required_by_date",
+  "samples_to_send",
+  "sample_description",
+  "installation_text",
+]);
 
 function fieldValue(field, values, equipment) {
   if (field.field_type === "table") return Array.isArray(equipment) ? equipment : [];
@@ -67,6 +81,30 @@ function columnMeta(columns) {
     default_value: column.default_value,
     validation_rules: column.validation_rules,
   }));
+}
+
+export function versionMirrorAssignments(fields, values, equipment) {
+  const assigned = {};
+  for (const field of fields) {
+    const column = field.version_column;
+    if (!column || !VERSION_COLUMNS.has(column)) continue;
+    const value = fieldValue(field, values, equipment);
+    if (column === "title" && !String(value ?? "").trim()) continue;
+    assigned[column] = value;
+  }
+  return assigned;
+}
+
+async function copyVersionColumns(client, versionId, fields, values, equipment) {
+  const assigned = versionMirrorAssignments(fields, values, equipment);
+  const columns = Object.keys(assigned);
+  if (!columns.length) return;
+  const params = [versionId];
+  const sets = columns.map((column) => {
+    params.push(assigned[column]);
+    return `${column} = $${params.length}`;
+  });
+  await client.query(`UPDATE pragati.proposal_version SET ${sets.join(", ")} WHERE version_id = $1`, params);
 }
 
 export async function saveProposalSections(client, { instituteId, proposalId, versionId, userId, categoryCode, values, equipment }) {
@@ -103,6 +141,7 @@ export async function saveProposalSections(client, { instituteId, proposalId, ve
       [instituteId, proposalId, versionId, sectionId, JSON.stringify({ contents }), userId],
     );
   }
+  await copyVersionColumns(client, versionId, form.fields, values, equipment);
   if (Array.isArray(equipment)) {
     await client.query(`DELETE FROM pragati.proposal_equipment WHERE version_id = $1`, [versionId]);
     for (const row of equipment) {

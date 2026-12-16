@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import cors from "cors";
 import pg from "pg";
+import { dbConfig, dbContext } from "./db.js";
 import { sessionMiddleware } from "./session.js";
 import { sessionPrincipal } from "./directory.js";
 import adminRoutes from "./routes/admin.js";
@@ -9,6 +10,9 @@ import proposalRoutes from "./routes/proposals.js";
 import limsRoutes from "./routes/lims.js";
 import wcRoutes from "./routes/wc.js";
 import pccRoutes from "./routes/pcc.js";
+import dntRoutes from "./routes/dnt.js";
+import { pool } from "./db.js";
+import { runToleranceJob } from "./dnt-engine.js";
 
 const app = express();
 const port = Number(process.env.PORT || process.env.DEV_PORT || 3034);
@@ -27,14 +31,7 @@ app.get("/ping", async (_req, res) => {
     res.json(out);
     return;
   }
-  const client = new pg.Client({
-    host: process.env.DEV_DB_HOST,
-    port: Number(process.env.DEV_DB_PORT || 5432),
-    user: process.env.DEV_DB_USER,
-    password: process.env.DEV_DB_PASSWORD,
-    database: process.env.DEV_DB_NAME,
-    ssl: process.env.DEV_DB_SSL === "true" ? { rejectUnauthorized: false } : false,
-  });
+  const client = new pg.Client(dbConfig());
   try {
     await client.connect();
     const result = await client.query("SELECT current_database() AS db");
@@ -50,6 +47,7 @@ app.get("/ping", async (_req, res) => {
 });
 
 app.use(sessionMiddleware());
+app.use(dbContext());
 
 async function attachUser(req, res, next) {
   try {
@@ -76,6 +74,7 @@ api.use(proposalRoutes);
 api.use(limsRoutes);
 api.use(wcRoutes);
 api.use(pccRoutes);
+api.use(dntRoutes);
 app.use("/api/crud/v1", attachUser, api);
 
 app.use((req, res) => {
@@ -91,6 +90,29 @@ app.use((err, _req, res, _next) => {
   return res.status(status).json({ error: status >= 500 ? "internal_error" : err.message });
 });
 
+async function runDailyDnt() {
+  if (!process.env.DEV_DB_HOST) return;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const found = await client.query(`SELECT institute_id FROM core.institute WHERE institute_code = 'DNT'`);
+    if (!found.rows[0]) {
+      await client.query("ROLLBACK");
+      return;
+    }
+    await client.query(`SELECT set_config('app.institute_id', $1, true)`, [String(found.rows[0].institute_id)]);
+    await runToleranceJob(client, found.rows[0].institute_id);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("dnt daily job", err.message);
+  } finally {
+    client.release();
+  }
+}
+
 app.listen(port, () => {
   console.log(`ipeot-crudservice listening on ${port}`);
+  setTimeout(runDailyDnt, 30_000);
+  setInterval(runDailyDnt, 24 * 60 * 60 * 1000);
 });

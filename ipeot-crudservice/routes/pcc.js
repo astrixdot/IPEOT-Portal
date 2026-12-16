@@ -356,7 +356,7 @@ router.post("/pcc/cycles", requirePerm("PCC_CYCLE_MANAGE"), async (req, res) => 
       `INSERT INTO pragati.awp_cycle_work_centre (institute_id, cycle_id, work_centre_id, coordinator_user_id, link_shared_at)
        SELECT $1, $2, a.work_centre_id, a.user_id, now()
        FROM core.user_role_assignment a
-       JOIN core.role r ON r.role_id = a.role_id AND r.role_code = 'WC_COORDINATOR'
+       JOIN core.role r ON r.role_id = a.role_id AND r.role_id = core.role_id_for('WC_COORDINATOR', $1)
        WHERE a.institute_id = $1 AND a.is_active AND a.work_centre_id IS NOT NULL
        ON CONFLICT (cycle_id, work_centre_id) DO NOTHING`,
       [iid, c.rows[0].cycle_id],
@@ -437,13 +437,14 @@ router.get("/pcc/work-centres", requirePerm("PCC_WORK_CENTRES"), async (req, res
             a.valid_from AS coordinator_since,
             (SELECT count(*) FROM core.user_role_assignment x WHERE x.work_centre_id = w.work_centre_id AND x.is_active) AS users,
             (SELECT count(*) FROM core.user_role_assignment x
-               JOIN core.role r ON r.role_id = x.role_id AND r.role_code IN ('L3_PROPOSER','WC_L2')
-             WHERE x.work_centre_id = w.work_centre_id AND x.is_active) AS unscheduled_submitters,
+               JOIN core.role r ON r.role_id = x.role_id
+                 AND r.role_id IN (core.role_id_for('L3_PROPOSER', $1), core.role_id_for('WC_L2', $1))
+             WHERE x.institute_id = $1 AND x.work_centre_id = w.work_centre_id AND x.is_active) AS unscheduled_submitters,
             (SELECT h.status FROM core.coordinator_handover h WHERE h.work_centre_id = w.work_centre_id ORDER BY h.created_at DESC LIMIT 1) AS handover_status
      FROM master.work_centre w
      LEFT JOIN LATERAL (
        SELECT a.user_id, a.valid_from FROM core.user_role_assignment a
-       JOIN core.role r ON r.role_id = a.role_id AND r.role_code = 'WC_COORDINATOR'
+       JOIN core.role r ON r.role_id = a.role_id AND r.role_id = core.role_id_for('WC_COORDINATOR', $1)
        WHERE a.work_centre_id = w.work_centre_id AND a.is_active AND a.institute_id = $1
        ORDER BY a.valid_from DESC LIMIT 1
      ) a ON true
@@ -479,11 +480,11 @@ router.post("/pcc/work-centres/handover/:id/update-master", requirePerm("PCC_WOR
     await client.query(
       `UPDATE core.user_role_assignment SET is_active = false, valid_to = CURRENT_DATE, updated_at = now()
        WHERE work_centre_id = $1 AND is_active
-         AND role_id = (SELECT role_id FROM core.role WHERE role_code = 'WC_COORDINATOR' AND institute_id IS NULL)
+         AND role_id = core.role_id_for('WC_COORDINATOR', $3)
          AND user_id = $2`,
-      [row.work_centre_id, row.outgoing_user_id],
+      [row.work_centre_id, row.outgoing_user_id, row.institute_id],
     );
-    const role = await client.query(`SELECT role_id FROM core.role WHERE role_code = 'WC_COORDINATOR' AND institute_id IS NULL`);
+    const role = await client.query(`SELECT core.role_id_for('WC_COORDINATOR', $1) AS role_id`, [row.institute_id]);
     await client.query(
       `INSERT INTO core.user_role_assignment (institute_id, user_id, role_id, work_centre_id, valid_from, granted_by_user_id, is_active)
        VALUES ($1,$2,$3,$4,COALESCE($5::date, CURRENT_DATE),$6,true)`,

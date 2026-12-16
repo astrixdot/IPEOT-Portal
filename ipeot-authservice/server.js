@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import bcrypt from "bcryptjs";
-import { pool, recordAudit } from "./db.js";
+import { dbContext, pool, recordAudit } from "./db.js";
 import { sessionMiddleware } from "./session.js";
 import { findActiveUserIdByCpf, sessionPrincipal } from "./directory.js";
 import { LdapError, authenticateLdap } from "./ldap.js";
@@ -32,10 +32,38 @@ app.get("/api/auth/config", (_req, res) => {
 });
 
 app.use(sessionMiddleware());
+app.use(dbContext());
 app.use("/api/auth", (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
+
+function isSysAdmin(user) {
+  return (user?.roles || []).some((role) => role.code === "SYS_ADMIN" || role.code === "ADMIN");
+}
+
+async function loadPrincipal(userId, instituteId) {
+  if (instituteId) {
+    await pool.query("SELECT set_config('app.institute_id', $1, true)", [String(instituteId)]);
+  }
+  return sessionPrincipal(userId);
+}
+
+async function present(req, user) {
+  const out = { ...user, impersonator: req.session.impersonator || null, managingInstitute: null };
+  if (req.session.impersonator || !isSysAdmin(user) || !req.session.managingInstituteId) return out;
+  await pool.query("SELECT set_config('app.user_id', $1, true)", [String(user.id)]);
+  await pool.query("SELECT set_config('app.institute_id', $1, true)", [String(req.session.managingInstituteId)]);
+  const { rows } = await pool.query(
+    `SELECT institute_id AS id, institute_code AS code, institute_name AS name, members
+     FROM core.admin_institutes()
+     WHERE institute_id = $1`,
+    [req.session.managingInstituteId],
+  );
+  out.managingInstitute = rows[0] || null;
+  if (!rows[0]) delete req.session.managingInstituteId;
+  return out;
+}
 
 async function localUserId(cpf, password) {
   let rows = [];
@@ -84,8 +112,17 @@ app.post("/api/auth/login", async (req, res, next) => {
         return res.status(401).json({ error: "invalid_credentials" });
       }
     }
+    if (req.body?.instituteId) {
+      await pool.query("SELECT set_config('app.institute_id', $1, true)", [String(req.body.instituteId)]);
+    }
     const user = await sessionPrincipal(userId);
     if (!user) return res.status(401).json({ error: "invalid_credentials" });
+    if (req.body?.instituteId && String(user.instituteId) !== String(req.body.instituteId)) {
+      return res.status(403).json({ error: "not_a_member" });
+    }
+    if (!user.instituteId) {
+      return res.json({ chooseInstitute: true, institutes: user.memberships || [] });
+    }
     try {
       await pool.query("UPDATE core.user_account SET last_login_at = now() WHERE user_id = $1", [userId]);
     } catch {
@@ -98,8 +135,109 @@ app.post("/api/auth/login", async (req, res, next) => {
       actorId: userId,
       payload: { method },
     });
+    delete req.session.impersonator;
+    delete req.session.managingInstituteId;
     req.session.user = user;
-    return res.json({ user });
+    return res.json({ user: { ...user, impersonator: null, managingInstitute: null } });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post("/api/auth/institute", async (req, res, next) => {
+  if (!req.session?.user?.id) return res.status(401).json({ error: "unauthenticated" });
+  const instituteId = Number(req.body?.instituteId);
+  if (!Number.isInteger(instituteId)) return res.status(400).json({ error: "institute_required" });
+  try {
+    await pool.query("SELECT set_config('app.institute_id', $1, true)", [String(instituteId)]);
+    const user = await sessionPrincipal(req.session.user.id);
+    if (!user?.instituteId || String(user.instituteId) !== String(instituteId)) {
+      return res.status(403).json({ error: "not_a_member" });
+    }
+    req.session.user = user;
+    return res.json({ user: { ...user, impersonator: req.session.impersonator || null, managingInstitute: null } });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post("/api/auth/manage", async (req, res, next) => {
+  if (!req.session?.user?.id || req.session.impersonator || !isSysAdmin(req.session.user)) {
+    return res.status(403).json({ error: "forbidden" });
+  }
+  const instituteId = Number(req.body?.instituteId);
+  if (!Number.isInteger(instituteId)) return res.status(400).json({ error: "institute_required" });
+  try {
+    const { rows } = await pool.query(
+      `SELECT institute_id AS id, institute_code AS code, institute_name AS name, members
+       FROM core.admin_institutes()
+       WHERE institute_id = $1`,
+      [instituteId],
+    );
+    if (!rows[0]) return res.status(404).json({ error: "not_found" });
+    req.session.managingInstituteId = instituteId;
+    return res.json({ institute: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post("/api/auth/impersonate", async (req, res, next) => {
+  if (!req.session?.user?.id || req.session.impersonator || !isSysAdmin(req.session.user)) {
+    return res.status(403).json({ error: "forbidden" });
+  }
+  const targetId = Number(req.body?.userId);
+  const instituteId = Number(req.session.managingInstituteId || req.session.user.instituteId);
+  if (!Number.isInteger(targetId) || targetId <= 0) return res.status(400).json({ error: "invalid_reference" });
+  if (!Number.isInteger(instituteId) || instituteId <= 0) return res.status(400).json({ error: "institute_required" });
+  if (targetId === Number(req.session.user.id)) return res.status(400).json({ error: "invalid_reference" });
+  try {
+    await pool.query("SELECT set_config('app.institute_id', $1, true)", [String(instituteId)]);
+    const member = await pool.query(
+      `SELECT u.user_id
+       FROM core.user_account u
+       JOIN core.user_institute_membership m ON m.user_id = u.user_id AND m.institute_id = $2 AND m.status = 'ACTIVE'
+       WHERE u.user_id = $1 AND u.is_active`,
+      [targetId, instituteId],
+    );
+    if (!member.rows[0]) return res.status(404).json({ error: "not_found" });
+    const admin = { id: req.session.user.id, cpf: req.session.user.cpf, name: req.session.user.name };
+    const user = await sessionPrincipal(targetId);
+    if (!user?.id) return res.status(404).json({ error: "not_found" });
+    req.session.impersonator = admin;
+    req.session.user = user;
+    await recordAudit({
+      entity: "user",
+      entityId: targetId,
+      action: "impersonate",
+      actorId: admin.id,
+      instituteId,
+      payload: { cpf: user.cpf },
+    });
+    return res.json({ user: { ...user, impersonator: admin, managingInstitute: null } });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post("/api/auth/impersonate/stop", async (req, res, next) => {
+  const admin = req.session?.impersonator;
+  if (!admin?.id) return res.status(400).json({ error: "invalid_action" });
+  try {
+    const actingId = req.session.user?.id ?? null;
+    const user = await loadPrincipal(admin.id, null);
+    if (!user?.id) return res.status(401).json({ error: "unauthenticated" });
+    req.session.user = user;
+    delete req.session.impersonator;
+    await recordAudit({
+      entity: "user",
+      entityId: actingId,
+      action: "impersonate_stop",
+      actorId: admin.id,
+      instituteId: req.session.managingInstituteId || user.instituteId,
+      payload: {},
+    });
+    return res.json({ user: await present(req, user) });
   } catch (err) {
     return next(err);
   }
@@ -124,10 +262,10 @@ app.post("/api/auth/logout", (req, res, next) => {
 app.get("/api/auth/me", async (req, res, next) => {
   if (!req.session?.user?.id) return res.status(401).json({ error: "unauthenticated" });
   try {
-    const user = await sessionPrincipal(req.session.user.id);
+    const user = await loadPrincipal(req.session.user.id, req.session.user.instituteId);
     if (!user) return res.status(401).json({ error: "unauthenticated" });
     req.session.user = user;
-    return res.json({ user });
+    return res.json({ user: await present(req, user) });
   } catch (err) {
     return next(err);
   }
