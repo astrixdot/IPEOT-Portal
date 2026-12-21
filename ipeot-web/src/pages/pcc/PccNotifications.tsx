@@ -1,46 +1,74 @@
-import { Link } from "react-router";
+import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, Bell, CalendarRange, ChevronRight, FolderKanban, ShieldCheck, UserRoundCog } from "lucide-react";
 import { api } from "../../api";
+import { Tag } from "../masters/parts";
+import { PCC, Page, Ready } from "./kit";
+
+type Note = { notification_id: number; subject: string; body: string; notification_type: string; status: string; created_at: string };
+type Dash = { cycle: { title: string; days_left: number; invited: number; submitted_wcs: number } | null; counts: { inbox: number } };
+type Tracking = { rows: Array<{ taskId: number | null; dueAt: string | null }> };
 
 export function PccNotifications() {
-  const q = useQuery({
-    queryKey: ["pcc-notif"],
-    queryFn: () =>
-      api<{ notifications: Array<{ notification_id: number; subject: string; body: string; notification_type: string; status: string; created_at: string }> }>(
-        "/api/crud/v1/pcc/notifications",
-      ),
-  });
+  const navigate = useNavigate();
+  const notes = useQuery({ queryKey: ["pcc-notif"], queryFn: () => api<{ notifications: Note[] }>(`${PCC}/notifications`) });
+  const dash = useQuery({ queryKey: ["pcc-dashboard"], queryFn: () => api<Dash>(`${PCC}/dashboard`) });
+  const tracking = useQuery({ queryKey: ["pcc-tracking"], queryFn: () => api<Tracking>(`${PCC}/tracking`) });
+  const centres = useQuery({ queryKey: ["pcc-wcs"], queryFn: () => api<{ pendingHandovers: unknown[] }>(`${PCC}/work-centres`) });
+
+  // Today's digest, worked out from what is waiting now.
+  const now = Date.now();
+  const cycle = dash.data?.cycle;
+  const yet = cycle ? Math.max(0, Number(cycle.invited) - Number(cycle.submitted_wcs)) : 0;
+  const overdue = (tracking.data?.rows || []).filter((row) => row.taskId && row.dueAt && new Date(row.dueAt).getTime() < now).length;
+  const digest: Array<[number, string, string, string, typeof Bell]> = [
+    [dash.data?.counts.inbox || 0, "proposal waits in the Project Center", "proposals wait in the Project Center", "/pcc/inbox", FolderKanban],
+    [overdue, "item is past its time allowed", "items are past their time allowed", "/pcc/mis", AlertTriangle],
+    [cycle ? yet : 0, `work centre has not yet submitted for ${cycle?.title} (${cycle?.days_left} days left)`, `work centres have not yet submitted for ${cycle?.title} (${cycle?.days_left} days left)`, "/pcc/cycles", CalendarRange],
+    [centres.data?.pendingHandovers.length || 0, "coordinator handover waits for the master update", "coordinator handovers wait for the master update", "/pcc/work-centres", UserRoundCog],
+  ];
+  const due = digest.filter(([n]) => n > 0);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-xs text-ink-3"><Link to="/pcc" className="text-teal-ink hover:underline">Dashboard</Link> / Notifications</p>
-        <h1 className="mt-1 font-display text-3xl font-semibold">Notifications</h1>
-        <p className="mt-1 text-sm text-ink-3">Alerts & settings · daily digest 09:00</p>
+    <Page title="Notifications" sub="What needs you today, and the alerts the portal has sent you.">
+      <div className="md-home">
+        <section className="md-card">
+          <header><h2>Today's digest{due.length ? <span className="md-pill">{due.length}</span> : null}</h2></header>
+          {due.length ? due.map(([n, one, many, to, Icon]) => (
+            <button key={to} type="button" className="md-row" onClick={() => navigate(to)}>
+              <span className="md-ico gold" aria-hidden="true"><Icon size={16} /></span>
+              <span>{n} {n === 1 ? one : many}</span>
+              <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          )) : <p className="md-row static"><span className="md-ico green" aria-hidden="true"><ShieldCheck size={16} /></span>Nothing is waiting for you.</p>}
+        </section>
+        <section className="md-card">
+          <header><h2>Away from office?</h2></header>
+          <p className="md-row static">Hand your PCC role to a colleague for a set period. They act for you until the date you choose.</p>
+          <button type="button" className="md-row" onClick={() => navigate("/pcc/masters?screen=delegation")}>
+            <span className="md-ico gold" aria-hidden="true"><UserRoundCog size={16} /></span>
+            <span>Delegate my role</span>
+            <ChevronRight size={15} aria-hidden="true" />
+          </button>
+        </section>
       </div>
-      <section className="rounded-2xl border border-line bg-surface p-5">
-        <h2 className="font-display text-lg font-semibold">Today's digest</h2>
-        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-ink-2">
-          <li>Review Project Center inbox for new proposals</li>
-          <li>Check AWP cycle progress and work centres yet to submit</li>
-          <li>Coordinator handovers awaiting PCC master update</li>
-        </ul>
-      </section>
-      <section className="space-y-3">
-        {(q.data?.notifications || []).map((n) => (
-          <article key={n.notification_id} className={`rounded-2xl border bg-surface p-5 ${n.status === "UNREAD" ? "border-teal/40" : "border-line"}`}>
-            <p className="text-[10px] font-bold uppercase tracking-wide text-teal-ink">{n.notification_type || "Update"}</p>
-            <h3 className="font-medium">{n.subject}</h3>
-            <p className="mt-1 text-sm text-ink-2">{n.body}</p>
-            <p className="mt-2 text-xs text-ink-3">{new Date(n.created_at).toLocaleString("en-IN")}</p>
-          </article>
-        ))}
-        {(q.data?.notifications || []).length === 0 ? <p className="text-sm text-ink-3">No notifications yet.</p> : null}
-      </section>
-      <section className="rounded-2xl border border-dashed border-line bg-bg/50 p-5 text-sm text-ink-3">
-        <p className="font-semibold text-ink">Delegate PCC role</p>
-        <p className="mt-1">Temporary delegation uses core.user_role_assignment.is_delegation — UI to assign a colleague lands with leave-cover workflow.</p>
-      </section>
-    </div>
+      <Ready query={notes}>
+        {({ notifications }) => (
+          <section className="md-card">
+            <header><h2>Alerts<span className="md-pill">{notifications.length}</span></h2></header>
+            {notifications.length ? notifications.map((n) => (
+              <div key={n.notification_id} className="md-row static">
+                <span className={`md-ico ${n.status === "UNREAD" ? "gold" : ""}`} aria-hidden="true"><Bell size={16} /></span>
+                <div>
+                  <b className="md-link">{n.subject}</b>
+                  <small>{[n.body, new Date(n.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })].filter(Boolean).join(" · ")}</small>
+                </div>
+                {n.status === "UNREAD" ? <Tag tone="gold">New</Tag> : null}
+              </div>
+            )) : <p className="md-row static">No alerts yet.</p>}
+          </section>
+        )}
+      </Ready>
+    </Page>
   );
 }

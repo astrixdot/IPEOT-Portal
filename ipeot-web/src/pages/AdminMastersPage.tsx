@@ -5,6 +5,7 @@ import { can } from "../access";
 import { useSession } from "../auth";
 import type { Department, ProjectType, WorkCentre } from "../types";
 import { Banner, PageHeader, btn, btnGhost, field } from "../ui";
+import type { SaveResult } from "./masters/types";
 
 type Section = "departments" | "centres" | "types";
 
@@ -68,9 +69,11 @@ function DepartmentSection({ rows, loading, error, writable }: { rows: Departmen
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState("");
   const create = useMutation({
-    mutationFn: () => api("/api/crud/v1/admin/departments", { method: "POST", body: JSON.stringify({ code, name }) }),
-    onSuccess: async () => {
+    mutationFn: () => api<SaveResult>("/api/crud/v1/admin/departments", { method: "POST", body: JSON.stringify({ code, name }) }),
+    onSuccess: async ({ change }) => {
+      setNotice(change.status === "PENDING" ? `Sent to ${change.approver} for approval.` : "");
       setCode("");
       setName("");
       setMessage("");
@@ -82,6 +85,7 @@ function DepartmentSection({ rows, loading, error, writable }: { rows: Departmen
     <section>
       {error ? <Banner>{errorText(error)}</Banner> : null}
       {message ? <Banner>{message}</Banner> : null}
+      {notice ? <p role="status" className="mb-4 text-sm text-ink-2">{notice}</p> : null}
       {writable ? (
         <form className="mb-4 grid gap-3 rounded-lg border border-line bg-surface p-4 md:grid-cols-[8rem_1fr_auto]" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
           <input className={field} placeholder="Code" value={code} onChange={(e) => setCode(e.target.value)} required />
@@ -151,8 +155,9 @@ function TypeSection({
   const [name, setName] = useState("");
   const [departmentId, setDepartmentId] = useState("");
   const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState("");
   const create = useMutation({
-    mutationFn: () => api("/api/crud/v1/admin/project-types", {
+    mutationFn: () => api<SaveResult>("/api/crud/v1/admin/project-types", {
       method: "POST",
       body: JSON.stringify({
         code,
@@ -160,7 +165,8 @@ function TypeSection({
         departmentId: Number(departmentId),
       }),
     }),
-    onSuccess: async () => {
+    onSuccess: async ({ change }) => {
+      setNotice(change.status === "PENDING" ? `Sent to ${change.approver} for approval.` : "");
       setCode("");
       setName("");
       setMessage("");
@@ -172,6 +178,7 @@ function TypeSection({
     <section>
       {error ? <Banner>{errorText(error)}</Banner> : null}
       {message ? <Banner>{message}</Banner> : null}
+      {notice ? <p role="status" className="mb-4 text-sm text-ink-2">{notice}</p> : null}
       {writable ? (
         <form className="mb-4 grid gap-3 rounded-lg border border-line bg-surface p-4 md:grid-cols-4" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
           <input className={field} placeholder="Code" value={code} onChange={(e) => setCode(e.target.value)} required />

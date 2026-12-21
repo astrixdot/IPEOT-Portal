@@ -5,11 +5,13 @@ import { dbConfig, dbContext } from "./db.js";
 import { sessionMiddleware } from "./session.js";
 import { sessionPrincipal } from "./directory.js";
 import adminRoutes from "./routes/admin.js";
+import masterRoutes from "./routes/masters.js";
 import portalRoutes from "./routes/portal.js";
 import proposalRoutes from "./routes/proposals.js";
 import limsRoutes from "./routes/lims.js";
 import wcRoutes from "./routes/wc.js";
 import pccRoutes from "./routes/pcc.js";
+import pccLifecycleRoutes from "./routes/pcc-lifecycle.js";
 import dntRoutes from "./routes/dnt.js";
 import { pool } from "./db.js";
 import { runToleranceJob } from "./dnt-engine.js";
@@ -69,11 +71,13 @@ function requireAuth(req, res, next) {
 const api = Router();
 api.use(requireAuth);
 api.use(adminRoutes);
+api.use(masterRoutes);
 api.use(portalRoutes);
 api.use(proposalRoutes);
 api.use(limsRoutes);
 api.use(wcRoutes);
 api.use(pccRoutes);
+api.use(pccLifecycleRoutes);
 api.use(dntRoutes);
 app.use("/api/crud/v1", attachUser, api);
 
@@ -82,6 +86,10 @@ app.use((req, res) => {
 });
 
 app.use((err, _req, res, _next) => {
+  if (res.headersSent || res.destroyed) {
+    if (err.message !== "request_closed") console.error(err);
+    return undefined;
+  }
   if (err.code === "23505") return res.status(409).json({ error: "already_exists" });
   if (err.code === "23503") return res.status(400).json({ error: "invalid_reference" });
   if (err instanceof SyntaxError && "body" in err) return res.status(400).json({ error: "invalid_json" });

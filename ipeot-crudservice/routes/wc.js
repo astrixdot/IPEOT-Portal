@@ -9,6 +9,7 @@ import { loadForm, loadProposalSections, recordProposalSubmission, saveProposalS
 import { buildPptx, parsePptx, PROJECT_FIELDS } from "../pptx.js";
 import { makePdf } from "../pdf.js";
 import { keepIssuedNumbers, periodFromCycleFinancialYear } from "../document-numbers.js";
+import { entryStage, moveTo, openTask, workflowByCode } from "../route-engine.js";
 
 const router = Router();
 const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "assets");
@@ -119,7 +120,8 @@ LEFT JOIN LATERAL (SELECT * FROM proj.project x WHERE x.proposal_id = p.proposal
 WHERE p.work_centre_id = $1`;
 
 const CATEGORY_LABEL = { SCHEDULED: "Scheduled (AWP)", UNSCHEDULED: "Unscheduled", SHORT_TERM: "Short-term" };
-const DECIDED_STAGES = new Set(["HOD_ENDORSE", "AUTHORISATION", "APPROVED"]);
+// Once the PCC sends it on along the approval route, IPEOT has decided its category.
+const BEFORE_PCC_DECISION = new Set(["SUBMITTED", "PCC_ROUTE"]);
 
 function decorate(r) {
   let stage;
@@ -143,7 +145,7 @@ function decorate(r) {
     stage = r.wc_display_label || r.status;
     tone = r.open_actions ? "act" : "wait";
   }
-  const decided = Boolean(r.short_term_marked_at || r.project_id || DECIDED_STAGES.has(r.stage_code));
+  const decided = Boolean(r.short_term_marked_at || r.project_id || (r.stage_code && !BEFORE_PCC_DECISION.has(r.stage_code)));
   return {
     ...r,
     submitted_as: r.original_category_code === "SCHEDULED" ? "AWP" : "Unscheduled",
@@ -675,49 +677,30 @@ router.delete(
   }),
 );
 
-async function startWorkflow(c, user, { proposalId, versionId, workflowCode, remarks }) {
+export async function startWorkflow(c, user, { proposalId, versionId, workflowCode, remarks }) {
+  // Every route enters at PCC routing; the stage, its role and its time allowed come from the approval matrix.
   const iid = instituteId(user);
-  const wf = await c.query(
-    `SELECT w.workflow_id, s.stage_id, s.approver_role_id
-     FROM wf.workflow_definition w
-     JOIN wf.workflow_stage s ON s.workflow_id = w.workflow_id AND s.stage_code = 'PCC_ROUTE'
-     WHERE w.institute_id = $1 AND w.workflow_code = $2 LIMIT 1`,
-    [iid, workflowCode],
-  );
-  if (!wf.rows[0]) throw fail(500, `Workflow ${workflowCode} is not configured`, "no_workflow");
+  const workflowId = await workflowByCode(c, iid, workflowCode);
+  const stage = await entryStage(c, workflowId);
   const existing = await c.query(`SELECT workflow_instance_id FROM pragati.proposal WHERE proposal_id = $1`, [proposalId]);
   const existingId = existing.rows[0]?.workflow_instance_id;
   if (existingId) {
     const prev = await c.query(`SELECT current_stage_id FROM wf.workflow_instance WHERE instance_id = $1`, [existingId]);
     await c.query(`UPDATE wf.workflow_task SET status = 'CANCELLED' WHERE instance_id = $1 AND status = 'PENDING'`, [existingId]);
-    await c.query(`UPDATE wf.workflow_instance SET current_stage_id = $2, status = 'RUNNING' WHERE instance_id = $1`, [existingId, wf.rows[0].stage_id]);
-    await c.query(
-      `INSERT INTO wf.workflow_task (institute_id, instance_id, stage_id, assigned_role_id, status, entity_version_id)
-       VALUES ($1,$2,$3,$4,'PENDING',$5)`,
-      [iid, existingId, wf.rows[0].stage_id, wf.rows[0].approver_role_id, versionId],
-    );
-    await c.query(
-      `INSERT INTO wf.workflow_event_log (institute_id, instance_id, from_stage_id, to_stage_id, action_code, performed_by, remarks)
-       VALUES ($1,$2,$3,$4,'RESUBMIT',$5,$6)`,
-      [iid, existingId, prev.rows[0]?.current_stage_id ?? null, wf.rows[0].stage_id, user.id, remarks],
-    );
+    await moveTo(c, { instituteId: iid, instanceId: existingId, fromStageId: prev.rows[0]?.current_stage_id, stage, userId: user.id, actionCode: "RESUBMIT", remarks, workflowId, versionId });
     return;
   }
   const inst = await c.query(
     `INSERT INTO wf.workflow_instance (institute_id, workflow_id, entity_type, entity_id, current_stage_id, status, started_by)
      VALUES ($1,$2,'PROPOSAL',$3,$4,'RUNNING',$5) RETURNING instance_id`,
-    [iid, wf.rows[0].workflow_id, proposalId, wf.rows[0].stage_id, user.id],
+    [iid, workflowId, proposalId, stage.stage_id, user.id],
   );
   await c.query(`UPDATE pragati.proposal SET workflow_instance_id = $1 WHERE proposal_id = $2`, [inst.rows[0].instance_id, proposalId]);
-  await c.query(
-    `INSERT INTO wf.workflow_task (institute_id, instance_id, stage_id, assigned_role_id, status, entity_version_id)
-     VALUES ($1,$2,$3,$4,'PENDING',$5)`,
-    [iid, inst.rows[0].instance_id, wf.rows[0].stage_id, wf.rows[0].approver_role_id, versionId],
-  );
+  await openTask(c, { instituteId: iid, instanceId: inst.rows[0].instance_id, stage, versionId });
   await c.query(
     `INSERT INTO wf.workflow_event_log (institute_id, instance_id, to_stage_id, action_code, performed_by, remarks)
      VALUES ($1,$2,$3,'SUBMIT',$4,$5)`,
-    [iid, inst.rows[0].instance_id, wf.rows[0].stage_id, user.id, remarks],
+    [iid, inst.rows[0].instance_id, stage.stage_id, user.id, remarks],
   );
 }
 

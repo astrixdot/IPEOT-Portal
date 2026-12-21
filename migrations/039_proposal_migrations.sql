@@ -82,7 +82,7 @@ BEGIN
   SELECT c.cycle_id INTO v_cycle FROM pragati.awp_cycle c WHERE c.institute_id = v_iid AND c.cycle_code = 'AWP-2026-27';
   SELECT w.work_centre_id INTO v_wc FROM master.work_centre w WHERE w.work_centre_code = 'BS';
   SELECT u.user_id INTO v_user FROM core.user_account u WHERE u.cpf_no = '138236';
-  SELECT r.role_id INTO v_role FROM core.role r WHERE r.role_code = 'WC_COORDINATOR' AND r.institute_id IS NULL;
+  SELECT r.role_id INTO v_role FROM core.role r WHERE r.role_code = 'WC_COORDINATOR' AND (r.institute_id IS NULL OR r.institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'));
   SELECT category_id INTO v_cat FROM master.project_category WHERE category_code = 'SCHEDULED' AND institute_id = v_iid;
   SELECT s.submission_id INTO v_sub FROM pragati.awp_submission s WHERE s.cycle_id = v_cycle AND s.work_centre_id = v_wc;
   SELECT count(*) INTO v_existing FROM pragati.proposal p WHERE p.submission_id = v_sub;
@@ -914,7 +914,7 @@ BEGIN
   SELECT c.cycle_id INTO v_cycle FROM pragati.awp_cycle c WHERE c.institute_id = v_iid AND c.cycle_code = 'AWP-2026-27';
   SELECT w.work_centre_id INTO v_wc FROM master.work_centre w WHERE w.work_centre_code = 'AM';
   SELECT u.user_id INTO v_user FROM core.user_account u WHERE u.cpf_no = '125668';
-  SELECT r.role_id INTO v_role FROM core.role r WHERE r.role_code = 'WC_COORDINATOR' AND r.institute_id IS NULL;
+  SELECT r.role_id INTO v_role FROM core.role r WHERE r.role_code = 'WC_COORDINATOR' AND (r.institute_id IS NULL OR r.institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'));
   SELECT category_id INTO v_cat FROM master.project_category WHERE category_code = 'SCHEDULED' AND institute_id = v_iid;
   SELECT s.submission_id INTO v_sub FROM pragati.awp_submission s WHERE s.cycle_id = v_cycle AND s.work_centre_id = v_wc;
   SELECT count(*) INTO v_existing FROM pragati.proposal p WHERE p.submission_id = v_sub;
@@ -1297,7 +1297,7 @@ DECLARE
 BEGIN
   SELECT institute_id INTO v_iid FROM core.institute WHERE institute_code = 'IPEOT';
   SELECT cycle_id INTO v_cycle FROM pragati.awp_cycle WHERE institute_id = v_iid AND cycle_code = 'AWP-2026-27';
-  SELECT role_id INTO v_role FROM core.role WHERE role_code = 'WC_COORDINATOR' AND institute_id IS NULL;
+  SELECT role_id INTO v_role FROM core.role WHERE role_code = 'WC_COORDINATOR' AND (institute_id IS NULL OR institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'));
   SELECT category_id INTO v_cat FROM master.project_category WHERE category_code = 'SCHEDULED' AND institute_id = v_iid;
 
   FOR rec IN SELECT * FROM pack_proj ORDER BY wc_code, slide_no LOOP
@@ -1487,7 +1487,7 @@ BEGIN
   SELECT cycle_id INTO v_cycle FROM pragati.awp_cycle WHERE institute_id = v_iid AND cycle_code = 'AWP-2026-27';
   SELECT work_centre_id INTO v_wc FROM master.work_centre WHERE work_centre_code = 'AM';
   SELECT user_id INTO v_user FROM core.user_account WHERE cpf_no = '125668';
-  SELECT role_id INTO v_role FROM core.role WHERE role_code = 'WC_COORDINATOR' AND institute_id IS NULL;
+  SELECT role_id INTO v_role FROM core.role WHERE role_code = 'WC_COORDINATOR' AND (institute_id IS NULL OR institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'));
   SELECT category_id INTO v_cat FROM master.project_category WHERE category_code = 'SCHEDULED' AND institute_id = v_iid;
   SELECT submission_id INTO v_sub FROM pragati.awp_submission WHERE cycle_id = v_cycle AND work_centre_id = v_wc;
   SELECT proposal_id INTO v_old FROM pragati.submission_import_row

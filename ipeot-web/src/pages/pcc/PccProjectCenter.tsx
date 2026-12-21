@@ -15,6 +15,7 @@ type Item = {
   department_code: string;
   type_name: string;
   original_category: string;
+  final_category: string;
   submitter_name: string;
   first_submitted_at: string;
   background_reasons: string;
@@ -79,6 +80,7 @@ export function PccProjectCenter() {
   const [secondary, setSecondary] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [remarks, setRemarks] = useState("");
+  const [shortTerm, setShortTerm] = useState(false);
   const [error, setError] = useState("");
 
   const q = useQuery({
@@ -108,7 +110,7 @@ export function PccProjectCenter() {
     mutationFn: () =>
       api(`/api/crud/v1/pcc/inbox/${current!.proposal_id}/forward`, {
         method: "POST",
-        body: JSON.stringify({ departmentId: Number(departmentId || current?.department_id), secondaryDepartmentIds: secondary.map(Number), remarks }),
+        body: JSON.stringify({ departmentId: Number(departmentId || current?.department_id), secondaryDepartmentIds: secondary.map(Number), remarks, shortTerm: shortTerm && /unscheduled/i.test(current?.final_category || "") }),
       }),
     onSuccess: async () => {
       setError("");
@@ -198,6 +200,7 @@ export function PccProjectCenter() {
                   setDepartmentId(item.department_id ? String(item.department_id) : "");
                   setSecondary([]);
                   setAdding(false);
+                  setShortTerm(false);
                 }}
                 className="rounded-xl border border-l-4 bg-[var(--surface)] px-4 py-3.5 text-left shadow-[0_1px_2px_rgba(42,29,22,.04)]"
                 style={{
@@ -289,6 +292,12 @@ export function PccProjectCenter() {
                   </button>
                 </div>
               </div>
+              {/unscheduled/i.test(current.final_category || "") ? (
+                <label className="flex items-center gap-2.5 text-sm text-[var(--text2)]">
+                  <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={shortTerm} onChange={(e) => setShortTerm(e.target.checked)} />
+                  Mark as short-term
+                </label>
+              ) : null}
               <label className="text-[var(--text2)]">
                 Return remarks
                 <textarea className="mt-2 h-20 w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-sm text-[var(--text)]" value={remarks} onChange={(e) => setRemarks(e.target.value)} />

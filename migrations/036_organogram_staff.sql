@@ -277,7 +277,7 @@ INSERT INTO core.user_role_assignment (institute_id, user_id, role_id)
 SELECT i.institute_id, u.user_id, r.role_id
 FROM core.user_account u
 JOIN core.institute i ON i.institute_code = 'IPEOT'
-JOIN core.role r ON r.role_code = 'HOI' AND r.institute_id IS NULL
+JOIN core.role r ON r.role_code = 'HOI' AND (r.institute_id IS NULL OR r.institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'))
 WHERE u.cpf_no = '73569'
   AND NOT EXISTS (
     SELECT 1 FROM core.user_role_assignment a
@@ -288,7 +288,7 @@ INSERT INTO core.user_role_assignment (institute_id, user_id, role_id)
 SELECT i.institute_id, u.user_id, r.role_id
 FROM core.user_account u
 JOIN core.institute i ON i.institute_code = 'IPEOT'
-JOIN core.role r ON r.role_code = 'DIRECTOR' AND r.institute_id IS NULL
+JOIN core.role r ON r.role_code = 'DIRECTOR' AND (r.institute_id IS NULL OR r.institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'))
 WHERE u.cpf_no = '83170'
   AND NOT EXISTS (
     SELECT 1 FROM core.user_role_assignment a
@@ -312,7 +312,7 @@ FROM (VALUES
 JOIN core.user_account u ON u.cpf_no = v.cpf_no
 JOIN core.institute i ON i.institute_code = 'IPEOT'
 JOIN master.department d ON d.institute_id = i.institute_id AND d.department_code = v.department_code
-JOIN core.role r ON r.role_code = 'DEPT_HOD' AND r.institute_id IS NULL
+JOIN core.role r ON r.role_code = 'DEPT_HOD' AND (r.institute_id IS NULL OR r.institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'))
 WHERE NOT EXISTS (
   SELECT 1 FROM core.user_role_assignment a
   WHERE a.user_id = u.user_id AND a.role_id = r.role_id AND a.department_id = d.department_id AND a.is_active

@@ -61,6 +61,15 @@ const labels: Record<string, string> = {
   stage_changed: "This case moved on while you were working. The page has been reloaded.",
   initiative_not_found: "Not found / no access.",
   already_claimed: "Another official has already claimed this review.",
+  no_changes: "Nothing has been changed.",
+  own_request: "You raised this request, so someone else has to decide it.",
+  approver_role_restricted: "Only the administrator can give, lend or remove this role.",
+  role_not_granted: "The role was not granted. The officer may already hold it.",
+  delegation_not_possible: "This delegation is not possible. The officer may already hold the role.",
+  until_required: "Choose the date the delegation ends.",
+  date_passed: "That date has already passed.",
+  reason_required: "Give the reason.",
+  route_changed: "The route has changed since this page was opened. Reload it and try again.",
   already_decided: "This agenda line already has a decision.",
 };
 
@@ -98,4 +107,22 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
   if (!res.ok) throw new ApiError(res.status, body.error || "request_failed", body.message);
   return body as T;
+}
+
+/** Fetches a file and hands it to the browser. A body makes it a POST. */
+export async function downloadFile(path: string, name: string, body?: unknown) {
+  const res = await fetch(path, {
+    credentials: "include",
+    ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  if (!res.ok) {
+    const problem = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new ApiError(res.status, problem.error || "request_failed", problem.message);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

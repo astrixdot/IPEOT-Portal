@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import bcrypt from "bcryptjs";
-import { dbContext, pool, recordAudit } from "./db.js";
+import { dbContext, instituteOfCpf, pool, recordAudit } from "./db.js";
 import { sessionMiddleware } from "./session.js";
 import { findActiveUserIdByCpf, sessionPrincipal } from "./directory.js";
 import { LdapError, authenticateLdap } from "./ldap.js";
@@ -97,7 +97,7 @@ app.post("/api/auth/login", async (req, res, next) => {
         await authenticateLdap(cpf, password);
       } catch (err) {
         if (err instanceof LdapError && err.kind === "invalid") {
-          await recordAudit({ entity: "user", action: "login_failed", payload: { cpf, method } });
+          await recordAudit({ entity: "user", action: "login_failed", instituteId: await instituteOfCpf(cpf), payload: { cpf, method } });
           return res.status(401).json({ error: "invalid_credentials" });
         }
         console.error("ldap", err);
@@ -108,7 +108,7 @@ app.post("/api/auth/login", async (req, res, next) => {
     } else {
       userId = await localUserId(cpf, password);
       if (!userId) {
-        await recordAudit({ entity: "user", action: "login_failed", payload: { cpf, method } });
+        await recordAudit({ entity: "user", action: "login_failed", instituteId: await instituteOfCpf(cpf), payload: { cpf, method } });
         return res.status(401).json({ error: "invalid_credentials" });
       }
     }
@@ -133,6 +133,7 @@ app.post("/api/auth/login", async (req, res, next) => {
       entityId: userId,
       action: "login",
       actorId: userId,
+      instituteId: user.instituteId,
       payload: { method },
     });
     delete req.session.impersonator;
@@ -245,12 +246,13 @@ app.post("/api/auth/impersonate/stop", async (req, res, next) => {
 
 app.post("/api/auth/logout", (req, res, next) => {
   const actorId = req.session?.user?.id ?? null;
+  const actorInstitute = req.session?.user?.instituteId ?? null;
   req.session.destroy(async (err) => {
     if (err) return next(err);
     res.clearCookie("IPEOT_SESSION", { path: "/" });
     try {
       if (actorId) {
-        await recordAudit({ entity: "user", entityId: actorId, action: "logout", actorId, payload: {} });
+        await recordAudit({ entity: "user", entityId: actorId, action: "logout", actorId, instituteId: actorInstitute, payload: {} });
       }
     } catch (auditErr) {
       console.error(auditErr);

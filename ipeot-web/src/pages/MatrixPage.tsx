@@ -4,6 +4,7 @@ import { api, errorText } from "../api";
 import { can } from "../access";
 import { useSession } from "../auth";
 import { useToast } from "../lib/toast";
+import type { SaveResult } from "./masters/types";
 import { Banner, PageHeader, btn, btnGhost, field, statusLabel } from "../ui";
 import { Button, Card } from "../components/ui/primitives";
 
@@ -41,9 +42,9 @@ export function MatrixPage() {
   });
 
   const save = useMutation({
-    mutationFn: (body: Record<string, unknown>) => api("/api/crud/v1/admin/matrix", { method: "POST", body: JSON.stringify(body) }),
-    onSuccess: () => {
-      toast.push("Stage added", undefined, "success");
+    mutationFn: (body: Record<string, unknown>) => api<SaveResult>("/api/crud/v1/admin/matrix", { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: ({ change }) => {
+      toast.push(change.status === "PENDING" ? "Sent for approval" : "Stage added", change.approver || undefined, "success");
       void queryClient.invalidateQueries({ queryKey: ["matrix"] });
       setDraft((current) => ({ ...current, stageCode: "", stageName: "" }));
     },
@@ -52,9 +53,9 @@ export function MatrixPage() {
 
   const patch = useMutation({
     mutationFn: (input: { id: number; body: Record<string, unknown> }) =>
-      api(`/api/crud/v1/admin/matrix/${input.id}`, { method: "PATCH", body: JSON.stringify(input.body) }),
-    onSuccess: () => {
-      toast.push("Matrix updated", undefined, "success");
+      api<SaveResult>(`/api/crud/v1/admin/matrix/${input.id}`, { method: "PATCH", body: JSON.stringify(input.body) }),
+    onSuccess: ({ change }) => {
+      toast.push(change.status === "PENDING" ? "Sent for approval" : "Matrix updated", change.approver || undefined, "success");
       void queryClient.invalidateQueries({ queryKey: ["matrix"] });
     },
     onError: (err) => toast.push("Update failed", errorText(err), "critical"),
@@ -70,7 +71,7 @@ export function MatrixPage() {
     <div className="space-y-6">
       <PageHeader
         title="Approval matrix"
-        detail="Configure stage labels, order, assignee roles and turnaround targets. Phase 1 proposal transitions still follow the AWP engine; the matrix drives MIS, inbox labels and SLA display."
+        detail="Stages, their order, who acts and the time allowed. Proposals are routed by this matrix: a change applies to the next move a proposal makes."
       />
       {query.isError ? <Banner>{errorText(query.error)}</Banner> : null}
 

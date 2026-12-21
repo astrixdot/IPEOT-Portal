@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasPermission, isKeeper, validateAssignment } from "../authz.js";
+import { hasPermission, isApprover, isKeeper, isRestrictedRole, validateAssignment } from "../authz.js";
 
 test("administrators pass every permission check", () => {
   const user = { roles: [{ code: "ADMIN" }], permissions: [] };
@@ -30,4 +30,17 @@ test("assignment scope must match the selected unit", () => {
   assert.equal(validateAssignment({ scope: "work_centre", departmentId: null, workCentreId: 4 }), null);
   assert.equal(validateAssignment({ scope: "global", departmentId: 1, workCentreId: null }), "scope_mismatch");
   assert.equal(validateAssignment({ scope: "site", departmentId: null, workCentreId: null }), "invalid_scope");
+});
+
+test("approvers are not keepers, and the coordinator cannot grant the roles that check the coordinator", () => {
+  assert.equal(isApprover({ roles: [{ code: "DEPT_IC", departmentCode: "PCC" }] }), true);
+  assert.equal(isApprover({ roles: [{ code: "DEPT_IC", departmentCode: "D1" }] }), false);
+  assert.equal(isApprover({ roles: [{ code: "DEPT_HOD", departmentCode: "TSG" }] }), true);
+  assert.equal(isKeeper({ roles: [{ code: "DEPT_HOD", departmentCode: "TSG" }] }), false);
+  assert.equal(isApprover({ roles: [{ code: "SYS_ADMIN" }] }), false);
+  for (const code of ["SYS_ADMIN", "ADMIN"]) assert.equal(isRestrictedRole(code), true);
+  assert.equal(isRestrictedRole("DEPT_IC", "PCC"), true);
+  assert.equal(isRestrictedRole("DEPT_HOD", "TSG"), true);
+  assert.equal(isRestrictedRole("DEPT_IC", "D2"), false);
+  assert.equal(isRestrictedRole("DEPT_HOD"), false);
 });

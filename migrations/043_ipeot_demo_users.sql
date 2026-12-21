@@ -92,7 +92,7 @@ BEGIN
     ('100021', 'WC_VIEWER',      true,  DATE '2025-04-01', NULL,                 true,  ARRAY['REPLY_REVIEWS','VIEW_REPORTS'], 'Corrosion Section', false)
   ) AS v(cpf, role_code, wc, valid_from, valid_to, active, perms, scope_label, revoked)
   JOIN core.user_account u ON u.cpf_no = v.cpf
-  JOIN core.role r ON r.role_code = v.role_code AND r.institute_id IS NULL
+  JOIN core.role r ON r.role_code = v.role_code AND (r.institute_id IS NULL OR r.institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'))
   WHERE NOT EXISTS (
     SELECT 1 FROM core.user_role_assignment a
     WHERE a.user_id = u.user_id

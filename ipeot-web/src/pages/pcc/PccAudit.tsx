@@ -31,7 +31,7 @@ export function PccAudit() {
         <p className="mt-1 text-sm text-ink-3">Read-only · kept 7 years · no one can edit or delete an entry</p>
       </div>
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <table className="min-w-full text-left text-sm">
+        <table className="grid-table min-w-full text-left text-sm">
           <thead className="bg-bg text-xs uppercase text-ink-3">
             <tr>
               <th className="px-5 py-3">When</th>

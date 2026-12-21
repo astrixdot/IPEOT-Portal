@@ -37,7 +37,8 @@ import { PccMis } from "./pages/pcc/PccMis";
 import { PccProposalDetail } from "./pages/pcc/PccProposalDetail";
 import { PccNotifications } from "./pages/pcc/PccNotifications";
 import { PccAudit } from "./pages/pcc/PccAudit";
-import { PccTac, PccReports, PccKnowledge } from "./pages/pcc/PccStubs";
+import { PccTac, PccTacMeeting } from "./pages/pcc/PccTac";
+import { PccReports, PccKnowledge } from "./pages/pcc/PccStubs";
 import {
   ApprovalsPage, AssessPage, AssignPage, BaselinePage, ChangePage, ChangesPage, CisPage, CisoPage,
   ClarificationsPage, DashboardPage as DntDashboardPage, DgcPage, EscalationsPage, ExecutionPage,
@@ -122,9 +123,10 @@ const router = createBrowserRouter([
           { path: "pcc/actions", element: <PccActions /> },
           { path: "pcc/cycles", element: <PccCycles /> },
           { path: "pcc/tac", element: <PccTac /> },
+          { path: "pcc/tac/:id", element: <PccTacMeeting /> },
           { path: "pcc/reports", element: <PccReports /> },
-          { path: "pcc/mis", element: <PccMis /> },
           { path: "pcc/knowledge", element: <PccKnowledge /> },
+          { path: "pcc/mis", element: <PccMis /> },
           { path: "pcc/work-centres", element: <PccWorkCentres /> },
           { path: "pcc/notifications", element: <PccNotifications /> },
           { path: "pcc/audit", element: <PccAudit /> },

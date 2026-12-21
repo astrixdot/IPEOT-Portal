@@ -8,6 +8,7 @@
 -- a line on that year's consolidation, and a study record carrying the WBS.
 -- A second run leaves a year alone once its consolidation has lines.
 -- 2026-27 lines already submitted are matched on the title and not duplicated.
+-- The closing section marks the workbook's accepted 2026-27 lines as approved.
 
 BEGIN;
 
@@ -3308,5 +3309,231 @@ BEGIN
   RAISE NOTICE 'new proposals %, linked to existing %, programme lines %', v_new, v_reused, v_items;
 END
 $load$;
+
+COMMIT;
+
+
+-- Workbook lines marked Y (including short-term, MDT and in progress) were loaded
+-- twice: the numbered filing stayed submitted, and the revised title was a second,
+-- unnumbered approved row. Keep the numbered filing, give it the revised title and
+-- the workbook decision, and remove the unnumbered copy. A filing already approved
+-- is left alone, so a second run changes nothing.
+BEGIN;
+
+CREATE TEMP TABLE awp_taken (
+  original_key text PRIMARY KEY,
+  revised_title text NOT NULL,
+  revised_key text NOT NULL,
+  category_code text NOT NULL,
+  yn text NOT NULL
+) ON COMMIT DROP;
+
+INSERT INTO awp_taken (original_key, revised_title, revised_key, category_code, yn) VALUES
+  ('feasibilityofreductionofsuctionpressureatbpabpb', 'Feasibility study of surface facilities for Suction pressure reduction of BPA platform', 'feasibilitystudyofsurfacefacilitiesforsuctionpressurereductionofbpaplatform', 'UNSCHEDULED', 'Y'),
+  ('energybalanceofgasandcondensateproduceddispatchanditsutilizationatoffshoreandhaziratoimproveaccuracyofmeasurementandproductionaccounting', 'Material balance of gas and condensate at Tapti platform', 'materialbalanceofgasandcondensateattaptiplatform', 'SCHEDULED', 'Y'),
+  ('identifyingcandidatewellsforadvancedcarbonatestimulationjobtoliquidatesickwells', 'Stimulation design for selected sick wells of B&S Asset', 'stimulationdesignforselectedsickwellsofbsasset', 'SCHEDULED', 'Y'),
+  ('studyofglsufficiencyofphplatformandactionplanforactivatingphwellsbyadditionalglheader', 'Adequacy check of existing Gas Lift network for Activation of wells of PH Platform', 'adequacycheckofexistinggasliftnetworkforactivationofwellsofphplatform', 'SCHEDULED', 'Y'),
+  ('studyoffeasibilityofinstallingflowcontrolvalvesfcvsinglnetworkforincreasedefficiencyofglnetworkinpannamuktawells', 'Integrated Gas Lift Network Optimization for PD, PE and PF Platforms in Panna–Mukta Field', 'integratedgasliftnetworkoptimizationforpdpeandpfplatformsinpannamuktafield', 'SCHEDULED', 'Y'),
+  ('feasibilitystudyforejectorinstallationonlpflarelinetorecoveratmosphericflaregasanddeliverittoflashgascompressorfgcinlet', 'Feasibility study of LP flare gas recovery at Panna platform', 'feasibilitystudyoflpflaregasrecoveryatpannaplatform', 'SCHEDULED', 'Y'),
+  ('gasliftutilizationfromotherplatformsorfromnewbuybacklineforstartupofpgcsincaseofplatformshutdown', 'Feasibility study to explore various options to start PGCs at PPA platform', 'feasibilitystudytoexplorevariousoptionstostartpgcsatppaplatform', 'SCHEDULED', 'Y'),
+  ('comprehensivestructuralintegrityassessmentsiaofboththetopsideandjacketofpqplatformtoevaluatetheoverallstructuralhealthoftheplatform', 'Revalidation of Structural Integrity Assessment of PQ Jacket structure', 'revalidationofstructuralintegrityassessmentofpqjacketstructure', 'SCHEDULED', 'Y'),
+  ('additionalaccommodationfacilityfor15personnelatb193processplatform', 'Structural Integrity Assessment of B-193AQ Platform Jacket structure', 'structuralintegrityassessmentofb193aqplatformjacketstructure', 'UNSCHEDULED', 'Y'),
+  ('qrastudyofbpaprocesscomplex', 'QRA study of BPA process complex', 'qrastudyofbpaprocesscomplex', '', 'Y(In progress)'),
+  ('optimisationofflowthroughfwkssystematd1atoenhanceproductionbyreducingbackpressureond1ad1bheader', 'Feasibility study of FWKS at D1A/D1B well header of NBP platform', 'feasibilitystudyoffwksatd1ad1bwellheaderofnbpplatform', 'SHORT_TERM', 'Y(Short Term)'),
+  ('astudyontheoptimizationoftgfuelgasconsumptionbyreplacinghighpowerconsumingequipmentwithlowerpowerconsumingalternatives', 'Optimization of cooling water requirement in Heat Exchangers for energy efficiency at BPB Platform', 'optimizationofcoolingwaterrequirementinheatexchangersforenergyefficiencyatbpbplatform', 'SCHEDULED', 'Y'),
+  ('flowassurancestudyofoilwellsthroughtlfrombftobeandbftobpb', 'Flow assurance study for Evacuation of Oil Well SB#21 to BPA Process Complex', 'flowassurancestudyforevacuationofoilwellsb21tobpaprocesscomplex', 'SCHEDULED', 'Y'),
+  ('detailedstudyofcorrosionlossesmaterialofpipevalveinternalsurfacebs13a', 'Corrosion assessment study for BS13A flowline', 'corrosionassessmentstudyforbs13aflowline', 'SCHEDULED', 'Y'),
+  ('designingofworkoverfluidinwasnafieldtomitigatetheclayingressionissue', 'Designing of Workover fluid for Wasna field', 'designingofworkoverfluidforwasnafield', 'SCHEDULED', 'Y'),
+  ('saraanalysiswaxappearinganddisappearingtemperaturedesigningofsuitablechemicalppdforflowassuranceinfieldsofahmedabadasset', 'Flow assurance of crude oil of Wasna & Sanand field', 'flowassuranceofcrudeoilofwasnasanandfield', 'SCHEDULED', 'Y'),
+  ('crudecharacteristicanalysisforchhatralpaysofgamijfieldkviiipayoflimbodrafield', 'Flow assurance study of crude oil from Chhatral Pays of Gamij field, K-VIII Pay of Limbodra field', 'flowassurancestudyofcrudeoilfromchhatralpaysofgamijfieldkviiipayoflimbodrafield', 'SCHEDULED', 'Y'),
+  ('designingofsuitableeffectivestimulationjobcompositionotherthanhfinfieldsofahmedabadasset', 'Designing of suitable stimulation job for selected wells of Ahmedabad , Nawagam and Gamij fields', 'designingofsuitablestimulationjobforselectedwellsofahmedabadnawagamandgamijfields', 'UNSCHEDULED', 'Y'),
+  ('studyofedwellsforallfieldsforoptimizationofeffluentwaterdisposaltreatedatallgcsoftripuraasset', 'Injectivity improvement in Effluent Disposal wells of Tripura Asset', 'injectivityimprovementineffluentdisposalwellsoftripuraasset', 'SCHEDULED', 'Y'),
+  ('installationofleakdetectionsystemldsin02nosmorethan50kmlinesand01nopngrbmonitoredtrunklinesoftripuraasset', 'Installation of Leak Detection System (LDS) gas trunk lines of Tripura Asset', 'installationofleakdetectionsystemldsgastrunklinesoftripuraasset', 'UNSCHEDULED', 'Y'),
+  ('comprehensivehazopstudyofdesalterplantpostcommissioningintegration', 'HAZOP Study of Nawagam Desalter Plant', 'hazopstudyofnawagamdesalterplant', 'SCHEDULED', 'Y'),
+  ('corrosionmonitoringsystemimplementationforcriticalplantpipelines', 'Corrosion Monitoring strategy for Process Piping of Nawagam Desalter Plant', 'corrosionmonitoringstrategyforprocesspipingofnawagamdesalterplant', 'SCHEDULED', 'Y'),
+  ('flowassuranceandflowlinenodalnetworkmodeling', 'Nodal Analysis of well fluid network of Kalol GGS 9', 'nodalanalysisofwellfluidnetworkofkalolggs9', 'SCHEDULED', 'Y'),
+  ('flowassuranceanalysisforhighparaffinwaxlowpourpointcontentwellfluid', 'Flow assurance Study for High Paraffin/wax (low pour point) content well fluid of Kalol field', 'flowassurancestudyforhighparaffinwaxlowpourpointcontentwellfluidofkalolfield', 'SCHEDULED', 'Y'),
+  ('developmentofchemicalformulationforlosscontrolduringcirculationinsrpwells', 'Fluid loss control during circulation in SRP wells of Wadsar Field', 'fluidlosscontrolduringcirculationinsrpwellsofwadsarfield', 'SCHEDULED', 'Y'),
+  ('developmentofalternatechemicalformulationtoxylenetoluenefordozinginsrpwellsthroughannulus', 'Alternate Chemical Formulation for effective annulus dozing in SRP Wells', 'alternatechemicalformulationforeffectiveannulusdozinginsrpwells', 'SCHEDULED', 'Y'),
+  ('toanalyzetherootcauseoftheholesobservedintheglvmandrels', 'To analyze the root cause of the holes observed in the GLV mandrels', 'toanalyzetherootcauseoftheholesobservedintheglvmandrels', 'SHORT_TERM', 'Y(Short Term)'),
+  ('fireadequacystudycoveringallextendedareasforggs253gandharankleshwarasset', 'Adequecy check of Fire water storage and pumping facilities of GGS-253 at Gandhar field', 'adequecycheckoffirewaterstorageandpumpingfacilitiesofggs253atgandharfield', 'SHORT_TERM', 'Y(Short Term)'),
+  ('reviewofsurgeanalysisof10crudedispatchlinefromakholjunitolaxmipuratpointcambayasset', 'Surge Analysis of 10” Crude dispatch line from Akholjuni to Laxmipura T point', 'surgeanalysisof10crudedispatchlinefromakholjunitolaxmipuratpoint', 'SCHEDULED', 'Y'),
+  ('designofsuitablegascorrosioninhibitionsystemformaintaininghealthofcstrunkpipelinesfromwellsitestogcsbokaro', 'Corrosion assessment study for the Trunk lines of CBM Asset', 'corrosionassessmentstudyforthetrunklinesofcbmasset', 'SCHEDULED', 'Y'),
+  ('designingwellcompletionstrategyforlowsumpcbmwellstomitigatesandincursionandgasinterference', 'Well Completion Strategy for fines producing Low-Sump CBM Wells', 'wellcompletionstrategyforfinesproducinglowsumpcbmwells', 'UNSCHEDULED', 'Y'),
+  ('commerciallyviablealternativeproductsfromleanlngfeedatdahejplant', 'Value Added Products (VAP) estimation from lean LNG feed', 'valueaddedproductsvapestimationfromleanlngfeed', 'UNSCHEDULED', 'Y'),
+  ('qrastudyofkasomarigaonepsconsideringtheupcomingfacilities', 'QRA Study of Kasomarigaon EPS', 'qrastudyofkasomarigaoneps', 'SCHEDULED', 'Y'),
+  ('assessmentforusingnewwatercooledexchangerasaprecoolerforsourgastemperaturecontrolingsuinsummerseason', 'Feasibility study for optimisation of temperature at inlet of GSU', 'feasibilitystudyforoptimisationoftemperatureatinletofgsu', 'SCHEDULED', 'Y'),
+  ('feasibilitystudyforenhancementofturndowncapabilityofnfuhaziraplant', 'Adequacy check of NFU at minimum design turndown capacity', 'adequacycheckofnfuatminimumdesignturndowncapacity', 'SCHEDULED', 'Y'),
+  ('feasibilitystudyforflaregasrecovery', 'Feasibility Study for Flare Gas recovery of OGT terminal', 'feasibilitystudyforflaregasrecoveryofogtterminal', 'SCHEDULED', 'Y'),
+  ('schemeconceptualizationforutilizationofcrudeoilstoragetankventedgas', 'Feasibility study of tank Vapour recovery at North Kadi CTF, Mehsana Asset', 'feasibilitystudyoftankvapourrecoveryatnorthkadictfmehsanaasset', 'SCHEDULED', 'Y'),
+  ('schemeconceptualizationofmitigationofacidgasesinhpinjectionnetworkofsobhasanfieldofmehsana', 'Feasibility study for mitigation of acid gas in HP lift gas injection network of Shobhasan field', 'feasibilitystudyformitigationofacidgasinhpliftgasinjectionnetworkofshobhasanfield', 'SCHEDULED', 'Y'),
+  ('feasibilityofdeployingturboexpandersfordepressurizinghpgastofuelgas', 'Feasibility of Deploying Turboexpanders for depressurizing HP Gas to Fuel Gas', 'feasibilityofdeployingturboexpandersfordepressurizinghpgastofuelgas', 'SHORT_TERM', 'Y(Short Term)'),
+  ('investigationofhighpeakloadinrodpumpwellsofsobhasanfieldposthydraulicfracturing', 'Investigation of high peak load in Hydro fractured SRP wells of Sobhasan Field', 'investigationofhighpeakloadinhydrofracturedsrpwellsofsobhasanfield', 'SCHEDULED', 'Y'),
+  ('investigationoftubingstringintegrityissuesingasliftwellsoflinchnandasanandsobhasanfields', 'Review of MOC for Gas Lift Well tubings of Linch fields', 'reviewofmocforgasliftwelltubingsoflinchfields', 'SCHEDULED', 'Y'),
+  ('determinationofheliuminnaturalgas', 'Detection and Determination of Helium in natural gas of MH Asset', 'detectionanddeterminationofheliuminnaturalgasofmhasset', 'SCHEDULED', 'Y'),
+  ('findingfortherequirementofogciwcidosingintheinternallycoatedpipelinesformaintainingthepipelinehealth', 'Finding for the requirement of OGCI/WCI dosing in the internally coated pipelines for maintaining the pipeline health', 'findingfortherequirementofogciwcidosingintheinternallycoatedpipelinesformaintainingthepipelinehealth', '', 'Y(MDT)'),
+  ('crudeoilanalysisandgasanalysisuptoc12', 'Detailed analysis of crude oil from MH Asset', 'detailedanalysisofcrudeoilfrommhasset', 'SCHEDULED', 'Y'),
+  ('sizingofaknockoutdrumkodofcapacity200000m3daytobeinstalledintheupstreamoffuelgasskidofwinplatform', 'Sizing of KOD Upstream of Fuel Gas Skid for WIN Platform', 'sizingofkodupstreamoffuelgasskidforwinplatform', '', 'Y(In progress)'),
+  ('reviewofthemetallurgyofwellcasingdownholetubularsofwellsofwo16aclusterofmarginalfieldofmhassetbasedonthepresentproductionparametersandfluidproperties', 'Failure analysis of downhole tubulars of WO16 cluster of MH asset', 'failureanalysisofdownholetubularsofwo16clusterofmhasset', 'UNSCHEDULED', 'Y'),
+  ('adequacyofgascoolersofallpgcsatheera', 'Adequacy check of PGC coolers at Heera platform', 'adequacycheckofpgccoolersatheeraplatform', 'SCHEDULED', 'Y'),
+  ('feasibilityofinstallationsupersonicseparatortosubstituteexistinggduatheeratomitigatecondensateaccumulationingllines', 'Feasibility study of installation of Supersonic Separator at Heera Platform', 'feasibilitystudyofinstallationofsupersonicseparatoratheeraplatform', 'SCHEDULED', 'Y'),
+  ('eeraescapeevacuationandrescueanalysisofheeraprocesscomplexincludinghrdplatform', 'EERA (Escape, Evacuation, and Rescue Analysis) of Heera Process Complex', 'eeraescapeevacuationandrescueanalysisofheeraprocesscomplex', 'SCHEDULED', 'Y'),
+  ('suitablewellborescaletreatmentdesigntomitigatecarbonatescaledepositioninsidetubularb173fieldsthroughwirelineintervention', 'Design of Carboante scale mitigation in selected wells of B-173 fields', 'designofcarboantescalemitigationinselectedwellsofb173fields', 'SCHEDULED', 'Y'),
+  ('identificationofchemicaltreatmentforextendeddrainholecleaninginhorizontalwellsofneelamb173afields', 'Identification of chemical treatment for effective drain-hole cleaning & stimulation in horizontal wells of Neelam & B-173A fields', 'identificationofchemicaltreatmentforeffectivedrainholecleaningstimulationinhorizontalwellsofneelamb173afields', 'SCHEDULED', 'Y'),
+  ('compressorsurgemitigationandgasliftimpactassessmentinneelamprocessplatform', 'Impact Assessment of Reduced Gas Lift Header Pressure on Well Performance in selected wells of Neelam Process Platform', 'impactassessmentofreducedgasliftheaderpressureonwellperformanceinselectedwellsofneelamprocessplatform', 'SCHEDULED', 'Y'),
+  ('stimulationdesignforthetightheerapayreservoirsinnorthandmidheerawells', 'Stimulation design for selected wells completed in tight Heera Pay reservoir in North and Mid Heera wells', 'stimulationdesignforselectedwellscompletedintightheerapayreservoirinnorthandmidheerawells', 'SCHEDULED', 'Y'),
+  ('designabrinecompletionfluidorscouringmethodologylosscontrolformaturefieldworkoverjobsfollowedbytailoredstimulationandactivationtechniquestorestoreproduction', 'Fluid loss control during workover for mature Heera field, North and Mid Heera wells', 'fluidlosscontrolduringworkoverformatureheerafieldnorthandmidheerawells', 'SCHEDULED', 'Y'),
+  ('sectoralstudyofsubseapipelineleakagesinwesternoffshoretrendsrisksandmitigationframework', 'Sectoral Study of Subsea Pipeline Leakages in Western Offshore: Trends, Risks and Mitigation Framework', 'sectoralstudyofsubseapipelineleakagesinwesternoffshoretrendsrisksandmitigationframework', '', 'Y(MDT)'),
+  ('surgetransientanalysisoftrunkoilpipelinesmuthutbut', 'Review of Surge (Transient) Analysis of Trunk Oil Pipeline – HUT', 'reviewofsurgetransientanalysisoftrunkoilpipelinehut', 'SCHEDULED', 'Y'),
+  ('waxdepositionbehaviourinfbecoatedpipelines', 'Literature study on Wax Deposition Behaviour in FBE-Coated Pipelines', 'literaturestudyonwaxdepositionbehaviourinfbecoatedpipelines', 'SHORT_TERM', 'Y'),
+  ('todevelopandstandardizeinhousegelpiggingformulationsforcleaningpipelinesofwesternoffshore', 'Inhouse Development of gel pigging formulation for Western Offshore Pipelines', 'inhousedevelopmentofgelpiggingformulationforwesternoffshorepipelines', 'UNSCHEDULED', 'Y'),
+  ('comprehensivefeasibilityandtechnoeconomicassessmentforacoalescerseparatorbeforethegasinjectionheaderatkesanapalliggs', 'Feasibility study for condesate mitigation in gas injection line at Kesanapalli GGS.', 'feasibilitystudyforcondesatemitigationingasinjectionlineatkesanapalliggs', 'SCHEDULED', 'Y'),
+  ('adequacycheckandredesigningofliquidhandlingsystematmandapetagcs', 'Adequacy check of liquid handling system at Mandapeta GCS', 'adequacycheckofliquidhandlingsystematmandapetagcs', 'SCHEDULED', 'Y'),
+  ('characterizationofmalleswaramcrudeandflowassurance', 'Flow assurance study for wells of Malleshwaram field, Rajahmundry Asset', 'flowassurancestudyforwellsofmalleshwaramfieldrajahmundryasset', 'SCHEDULED', 'Y'),
+  ('studyofvapourlossesvapourrecoveryoptionstatipakarefinery', 'Feasibility study of tank Vapour Recovery at Tatipaka Refinery', 'feasibilitystudyoftankvapourrecoveryattatipakarefinery', 'SCHEDULED', 'Y'),
+  ('feasibilitystudyforboostercompressorinstallationattpkgcstoreducebackpressureongaswells', 'Oil Gain Estimation and Feasibility Analysis of Booster Compressor Installation at Tatipaka GCS', 'oilgainestimationandfeasibilityanalysisofboostercompressorinstallationattatipakagcs', 'SCHEDULED', 'Y'),
+  ('feasibilitystudyoflinearelectricalsubmersiblepumplespdeploymentforlowflowratewellsinmalleswaramrajahmundryasset', 'Feasibility Study of Linear Electrical Submersible Pump (LESP) deployment in Malleswaram field', 'feasibilitystudyoflinearelectricalsubmersiblepumplespdeploymentinmalleswaramfield', 'SCHEDULED', 'Y'),
+  ('corrosionstudiesanddoseoptimizationofcibactericidenoilgaseffluentpipelinesofrajahmundryasset', 'Corrosion Studies and dose optimization of CI / Bactericide n oil/gas/effluent pipelines of Rajahmundry Asset', 'corrosionstudiesanddoseoptimizationofcibactericidenoilgaseffluentpipelinesofrajahmundryasset', 'SHORT_TERM', 'Y(Short Term)'),
+  ('suitablepretreatmentfacilitiesfornagayalankagas', 'Conceptualization of gas processing scheme for CNG compliant sales gas at Nagayalanka GGS', 'conceptualizationofgasprocessingschemeforcngcompliantsalesgasatnagayalankaggs', 'SCHEDULED', 'Y'),
+  ('feasibilitystudyforinstallationofmultiphasepumpmppatggs3lakwaandfortransformationofwellfluidfromggs3toggs2andfromggs4toggs1inrdsarea', 'Feasibility Study for Installation of Multiphase Pump at Lakwa and RDS', 'feasibilitystudyforinstallationofmultiphasepumpatlakwaandrds', 'SCHEDULED', 'Y'),
+  ('conductastudyonsandcontrolforrdsggs1wellswithahistoryofsandproductionincludingtheadditionofsurfacefacilitiesatrdsggs1topreventprocessupsetscausedbysand', 'Review of existing sand control measures in BCS-1 sand in RDS field', 'reviewofexistingsandcontrolmeasuresinbcs1sandinrdsfield', 'SCHEDULED', 'Y'),
+  ('flowassuranceforwellsints2sandoflakwafieldts3ats5asandsofgelekifieldts1ts2ts4bsandsoflakhmanifieldandlbs2lbs5sandsofkuargaonfield', 'Flow assurance for Wells in selected sand of Lakwa, Geleki and Kuargaon field', 'flowassuranceforwellsinselectedsandoflakwagelekiandkuargaonfield', 'SCHEDULED', 'Y'),
+  ('designingofsuitablesandincursioninhibitionjobfortipamsandofgelekifieldandbmssandofrudrasagarfield', 'Suitable Sand Control Technique (Chemical) for Tipam sand of Geleki Field', 'suitablesandcontroltechniquechemicalfortipamsandofgelekifield', 'SCHEDULED', 'Y'),
+  ('feasibilityofinstallationofsandcatchersinwellfluidlinesinlkh64lkh388etc', 'Feasibility study of suitable Sand Catchers in well fluid lines of LKH#64, LKH#388', 'feasibilitystudyofsuitablesandcatchersinwellfluidlinesoflkh64lkh388', 'SCHEDULED', 'Y'),
+  ('plungerliftforintermittentgasliftwellsofassamasset', 'Feasibility study for Plunger Lift installation in intermittent gas-lift wells of Laiplingaon Field', 'feasibilitystudyforplungerliftinstallationinintermittentgasliftwellsoflaiplingaonfield', 'UNSCHEDULED', 'Y'),
+  ('determinationofcauseofcorrosionitsmitigationinn80gradewaterinjectionstringsofglk214glk153andin278euetubingsofbnm7', 'Failure Analysis of 2-7/8” L-80 EUE tubings of BNM#7', 'failureanalysisof278l80euetubingsofbnm7', 'SCHEDULED', 'Y'),
+  ('feasibilityofpermanentdownholeinjectionofdragreducingsolventandintermittentexothermictreatmentoftubingforwaxremoval', 'Drag reducing formulation for permanent downhole injection in SRP wells of Rudrasagar & Charali fields', 'dragreducingformulationforpermanentdownholeinjectioninsrpwellsofrudrasagarcharalifields', 'SCHEDULED', 'Y'),
+  ('feasibilitystudyofenhancinglpgextractioninlpg1iiunits', 'Feasibility study for Enhancing LPG extraction in LPG I/II Units', 'feasibilitystudyforenhancinglpgextractioninlpgiiiunits', 'UNSCHEDULED', 'Y'),
+  ('corrosionstudyof36uranttjd30ssvtojnpacrudeoillineand20urantrombaygasline', 'Corrosion assessment study of 36” Uran TT-JD, 30” SSV to JNPA crude oil line and 20” Uran Trombay Gas line', 'corrosionassessmentstudyof36uranttjd30ssvtojnpacrudeoillineand20urantrombaygasline', 'UNSCHEDULED', 'Y');
+
+CREATE TEMP TABLE awp_link ON COMMIT DROP AS
+WITH hits AS (
+  SELECT t.original_key, t.revised_title, t.revised_key, t.category_code, t.yn,
+         p.proposal_id AS keep_id, p.current_version_id AS keep_version, p.institute_id,
+         count(*) OVER (PARTITION BY t.original_key) AS n
+  FROM awp_taken t
+  JOIN pragati.awp_cycle c ON c.cycle_code = 'AWP-2026-27'
+  JOIN pragati.proposal p ON p.cycle_id = c.cycle_id
+    AND p.status = 'SUBMITTED' AND p.workflow_instance_id IS NULL
+  JOIN pragati.proposal_version v ON v.version_id = p.current_version_id
+    AND regexp_replace(lower(v.title), '[^a-z0-9]', '', 'g') = t.original_key
+)
+SELECT h.original_key, h.revised_title, h.revised_key, h.category_code, h.yn,
+       h.keep_id, h.keep_version, h.institute_id, d.proposal_id AS drop_id, d.current_version_id AS drop_version
+FROM hits h
+LEFT JOIN LATERAL (
+  SELECT p2.proposal_id, p2.current_version_id
+  FROM pragati.proposal p2
+  JOIN pragati.proposal_version v2 ON v2.version_id = p2.current_version_id
+  WHERE p2.cycle_id = (SELECT cycle_id FROM pragati.awp_cycle WHERE cycle_code = 'AWP-2026-27' AND institute_id = h.institute_id)
+    AND p2.proposal_no IS NULL
+    AND p2.status = 'APPROVED'
+    AND p2.proposal_id <> h.keep_id
+    AND regexp_replace(lower(v2.title), '[^a-z0-9]', '', 'g') = h.revised_key
+  ORDER BY p2.proposal_id
+  LIMIT 1
+) d ON true
+WHERE h.n = 1;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM awp_link a JOIN awp_link b ON a.drop_id = b.keep_id) THEN
+    RAISE EXCEPTION 'an accepted filing is also the duplicate of another line';
+  END IF;
+END $$;
+
+UPDATE pragati.proposal p
+SET original_category_id = COALESCE(p.original_category_id, p.category_id),
+    category_id = COALESCE(
+      (SELECT mc.category_id FROM master.project_category mc
+        WHERE mc.category_code = NULLIF(l.category_code, '') AND mc.institute_id = p.institute_id
+        LIMIT 1),
+      (SELECT d.category_id FROM pragati.proposal d WHERE d.proposal_id = l.drop_id),
+      p.category_id),
+    status = 'APPROVED',
+    decided_at = COALESCE(p.decided_at, TIMESTAMPTZ '2026-04-18 00:00:00+05:30'),
+    final_outcome_remarks = COALESCE(p.final_outcome_remarks, 'Included in AWP 2026-27 (' || l.yn || ').'),
+    updated_at = now()
+FROM awp_link l
+WHERE p.proposal_id = l.keep_id;
+
+UPDATE pragati.proposal_version v
+SET title = l.revised_title,
+    scope_of_work = COALESCE(dv.scope_of_work, v.scope_of_work),
+    background_reasons = COALESCE(dv.background_reasons, v.background_reasons),
+    custom_data = COALESCE(v.custom_data, '{}'::jsonb)
+      || COALESCE(dv.custom_data, '{}'::jsonb)
+      || jsonb_strip_nulls(jsonb_build_object(
+           'original_title', v.title,
+           'yn', l.yn,
+           'source_file', COALESCE(dv.custom_data ->> 'source_file', 'AWP 2026-27_ 18.04.2026_ WBS.xlsx')))
+FROM awp_link l
+LEFT JOIN pragati.proposal_version dv ON dv.version_id = l.drop_version
+WHERE v.version_id = l.keep_version;
+
+UPDATE pragati.awp_item i
+SET proposal_id = l.keep_id, version_id = l.keep_version
+FROM awp_link l
+WHERE l.drop_id IS NOT NULL AND i.proposal_id = l.drop_id;
+
+UPDATE pragati.tac_agenda_item t
+SET proposal_id = l.keep_id, version_id = l.keep_version
+FROM awp_link l
+WHERE l.drop_id IS NOT NULL AND t.proposal_id = l.drop_id;
+
+UPDATE proj.project pr
+SET proposal_id = l.keep_id,
+    category_id = (SELECT category_id FROM pragati.proposal WHERE proposal_id = l.keep_id)
+FROM awp_link l
+WHERE l.drop_id IS NOT NULL AND pr.proposal_id = l.drop_id;
+
+UPDATE pragati.proposal p SET follow_up_of_proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND p.follow_up_of_proposal_id = l.drop_id;
+UPDATE pragati.proposal_clarification x SET proposal_id = l.keep_id, version_id = l.keep_version
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.proposal_officer x SET proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.proposal_schedule x SET proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.proposal_section x SET proposal_id = l.keep_id, version_id = l.keep_version
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.proposal_section_snapshot x SET proposal_id = l.keep_id, version_id = l.keep_version
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.proposal_submission x SET proposal_id = l.keep_id, version_id = l.keep_version
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.proposal_team_member x SET proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.submission_import_row x SET proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.initiative_review x SET proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.initiative_plan x SET proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.initiative_workstream x SET proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+UPDATE pragati.schedule_change_request x SET proposal_id = l.keep_id
+FROM awp_link l WHERE l.drop_id IS NOT NULL AND x.proposal_id = l.drop_id;
+
+UPDATE pragati.proposal_equipment e
+SET version_id = l.keep_version
+FROM awp_link l
+JOIN pragati.proposal_version dv ON dv.version_id = l.drop_version
+WHERE e.version_id = dv.version_id;
+
+UPDATE pragati.proposal SET current_version_id = NULL
+WHERE proposal_id IN (SELECT drop_id FROM awp_link WHERE drop_id IS NOT NULL);
+
+DELETE FROM pragati.proposal_version
+WHERE proposal_id IN (SELECT drop_id FROM awp_link WHERE drop_id IS NOT NULL);
+
+DELETE FROM pragati.proposal
+WHERE proposal_id IN (SELECT drop_id FROM awp_link WHERE drop_id IS NOT NULL);
+
+DO $$
+DECLARE n int;
+BEGIN
+  SELECT count(*) INTO n FROM awp_link;
+  RAISE NOTICE 'AWP 2026-27 filings marked taken: %', n;
+END $$;
 
 COMMIT;

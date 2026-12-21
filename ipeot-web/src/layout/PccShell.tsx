@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
   BookOpen,
   Building2,
   CalendarRange,
+  BadgeCheck,
   ChevronDown,
+  ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   ClipboardList,
   FileBarChart,
+  FileText,
+  Flag,
   FolderKanban,
+  History,
+  Users,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
@@ -25,6 +31,8 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { can, isMasterApprover, isPccCoordinator } from "../access";
+import { SECTIONS, TITLES, screenOf, sectionOf } from "../pages/masters/sections";
 import { useSession } from "../auth";
 import { cx, initials } from "../lib/format";
 import { Count, RigSkyline } from "../pages/wc/wcui";
@@ -32,21 +40,24 @@ import { ImpersonationBar } from "./ImpersonationBar";
 import { InstituteSwitch } from "./InstituteSwitch";
 
 type BadgeKey = "inbox" | "actions";
-type NavItem = { to: string; label: string; icon: typeof Bell; end?: boolean; badgeKey?: BadgeKey; divider?: boolean };
+type NavItem = { to: string; label: string; icon: typeof Bell; end?: boolean; badgeKey?: BadgeKey; divider?: boolean; permission?: string };
+
+/** Master data groups, as in the wireframe: they open under "Master data" in the sidebar. */
+const GROUP_ICONS: Record<string, typeof Bell> = { home: LayoutGrid, approvals: BadgeCheck, people: Users, organisation: Building2, studies: FileText, workflow: Flag, log: History };
 
 const NAV: NavItem[] = [
-  { to: "/pcc", label: "Dashboard", icon: LayoutDashboard, end: true },
-  { to: "/pcc/inbox", label: "Project Center", icon: FolderKanban, badgeKey: "inbox" },
-  { to: "/pcc/actions", label: "Actions taken", icon: Stamp, badgeKey: "actions", divider: true },
-  { to: "/pcc/cycles", label: "AWP Cycles", icon: CalendarRange },
-  { to: "/pcc/tac", label: "TAC", icon: ClipboardList },
-  { to: "/pcc/reports", label: "Reports & Closure", icon: FileBarChart, divider: true },
-  { to: "/pcc/mis", label: "MIS", icon: ScrollText },
-  { to: "/pcc/knowledge", label: "Knowledge & AI", icon: Sparkles, divider: true },
-  { to: "/pcc/work-centres", label: "Work Centres", icon: Building2, divider: true },
+  { to: "/pcc", label: "Dashboard", icon: LayoutDashboard, end: true, permission: "PCC_DASHBOARD" },
+  { to: "/pcc/inbox", label: "Project Center", icon: FolderKanban, badgeKey: "inbox", permission: "PCC_PROJECT_CENTER" },
+  { to: "/pcc/actions", label: "Actions taken", icon: Stamp, badgeKey: "actions", divider: true, permission: "PCC_ACTIONS_READ" },
+  { to: "/pcc/cycles", label: "AWP Cycles", icon: CalendarRange, permission: "PCC_CYCLE_MANAGE" },
+  { to: "/pcc/tac", label: "TAC", icon: ClipboardList, permission: "PCC_TAC_MANAGE" },
+  { to: "/pcc/reports", label: "Reports & Closure", icon: FileBarChart, divider: true, permission: "PCC_REPORTS_READ" },
+  { to: "/pcc/mis", label: "MIS", icon: ScrollText, permission: "PCC_MIS_READ" },
+  { to: "/pcc/knowledge", label: "Knowledge & AI", icon: Sparkles, divider: true, permission: "PCC_KNOWLEDGE_READ" },
+  { to: "/pcc/work-centres", label: "Work Centres", icon: Building2, divider: true, permission: "PCC_WORK_CENTRES" },
   { to: "/pcc/masters", label: "Master data", icon: LayoutGrid },
-  { to: "/pcc/notifications", label: "Notifications", icon: Bell },
-  { to: "/pcc/audit", label: "Audit Trail", icon: Shield },
+  { to: "/pcc/notifications", label: "Notifications", icon: Bell, permission: "NOTIF_READ" },
+  { to: "/pcc/audit", label: "Audit Trail", icon: Shield, permission: "PCC_AUDIT_READ" },
 ];
 
 export function PccShell() {
@@ -62,6 +73,20 @@ export function PccShell() {
   const [aiOpen, setAiOpen] = useState(false);
   const [q, setQ] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
+  const [params] = useSearchParams();
+  const onMasters = location.pathname.startsWith("/pcc/masters");
+  const approver = isMasterApprover(user);
+  const mdScreen = screenOf(params.toString());
+  const mdSection = sectionOf(mdScreen === "approvals" && !approver ? "home" : mdScreen).id;
+  const [mdOpen, setMdOpen] = useState<string | null>(mdSection);
+  useEffect(() => setMdOpen(mdSection), [mdSection]);
+  // Same query, and so the same cache, as the Approvals tab on the page.
+  const mdChanges = useQuery({
+    queryKey: ["md-changes", user?.instituteId],
+    enabled: onMasters && approver,
+    queryFn: () => api<{ data: Array<{ status: string }> }>("/api/crud/v1/admin/changes"),
+  });
+  const mdPending = (mdChanges.data?.data || []).filter((row) => row.status === "PENDING").length;
   const dash = useQuery({
     queryKey: ["pcc-dashboard"],
     queryFn: () =>
@@ -69,6 +94,7 @@ export function PccShell() {
         cycle: { title: string; submission_close_at: string; days_left: number } | null;
         counts: { inbox: number; actionsTotal: number };
       }>("/api/crud/v1/pcc/dashboard"),
+    retry: false,
   });
 
   useEffect(() => {
@@ -106,6 +132,9 @@ export function PccShell() {
     navigate(`/pcc/mis?q=${encodeURIComponent(term)}`);
   }
 
+  const held = new Set((user?.roles || []).map((role) => (role.departmentCode ? `${role.code}@${role.departmentCode}` : role.code)));
+  const roleLabel = [held.has("DEPT_HOD@TSG") && "L-II", held.has("DEPT_IC@PCC") && "I/C PCC", held.has("PCC_AWP_CELL") && "AWP Cell coordinator"].filter(Boolean).join(" · ") || "PCC";
+
   const badges: Record<BadgeKey, number> = {
     inbox: dash.data?.counts.inbox || 0,
     actions: dash.data?.counts.actionsTotal || 0,
@@ -115,19 +144,50 @@ export function PccShell() {
     ? new Date(cycle.submission_close_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     : null;
 
+  const goMd = (screen: string) => (setNavOpen(false), navigate(screen === "home" ? "/pcc/masters" : `/pcc/masters?screen=${screen}`));
+  const masterGroups = () => (
+    <ul className="md-side" aria-label="Master data">
+      {SECTIONS.filter((group) => group.id !== "approvals" || approver).map((group) => {
+        const Icon = GROUP_ICONS[group.id] || LayoutGrid;
+        const single = group.screens.length === 1;
+        const open = !single && mdOpen === group.id;
+        const here = mdSection === group.id;
+        const count = group.id === "approvals" ? mdPending : single ? 0 : group.screens.length;
+        return (
+          <li key={group.id}>
+            <button
+              type="button"
+              className={cx("md-side-group", here && "here", single && here && "on")}
+              aria-expanded={single ? undefined : open}
+              aria-current={single && here ? "page" : undefined}
+              onClick={() => (single ? goMd(group.screens[0]) : setMdOpen(open ? null : group.id))}
+            >
+              <Icon className="size-[17px] shrink-0 text-[#6b5320]" strokeWidth={1.8} />
+              <span className="flex-1 whitespace-nowrap">{group.label}</span>
+              {count ? <span className={cx("md-side-n", group.id === "approvals" && "gold")}>{count}</span> : null}
+              {single ? null : <ChevronRight className={cx("size-[14px] shrink-0 text-wc-ink3 transition-transform", open && "rotate-90")} />}
+            </button>
+            {open ? (
+              <ul>
+                {group.screens.map((id) => (
+                  <li key={id}>
+                    <button type="button" className={cx("md-side-item", mdScreen === id && "on")} aria-current={mdScreen === id ? "page" : undefined} onClick={() => goMd(id)}>
+                      {TITLES[id]}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   const sidebar = (rail: boolean) => (
     <nav aria-label="PCC navigation" className={cx("relative flex h-full flex-col overflow-x-hidden overflow-y-auto pt-4 pb-0 scroll-thin", rail ? "px-2" : "px-3")}>
-      <p className={cx("mx-1 mb-3 text-[11px] leading-snug text-wc-ink2", rail && "sr-only")}>
-        <b className="tracking-[0.12em] text-wc-ink">PRAGATI</b> · ONGC
-        <span className="block text-wc-ink3">Project Approval, Governance, Allocation, Tracking & Implementation</span>
-      </p>
-      <div className={cx("mx-1 mb-4 rounded-[14px] border border-[var(--wc-card-line)] bg-[var(--wc-card-bg)] px-3.5 py-3", rail && "hidden")}>
-        <p className="text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">PCC</p>
-        <p className="mt-0.5 text-[15px] font-bold text-wc-ink">AWP Cell</p>
-        <p className="text-[12px] text-wc-ink2">Coordinator</p>
-      </div>
       <ul className="flex flex-col gap-0.5">
-        {NAV.map((item) => {
+        {NAV.filter((item) => !item.permission || isPccCoordinator(user) || can(user, item.permission)).map((item) => {
           const badge = item.badgeKey ? badges[item.badgeKey] : 0;
           const Icon = item.icon;
           return (
@@ -149,15 +209,16 @@ export function PccShell() {
                 {!rail && badge ? <Count n={badge} /> : null}
                 {rail && badge ? <i className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-wc-gold" /> : null}
               </NavLink>
+              {item.to === "/pcc/masters" && onMasters && !rail ? masterGroups() : null}
               {item.divider ? <hr className={cx("my-2 border-0 border-t border-[#f0d995]", rail ? "mx-1" : "mx-3")} /> : null}
             </li>
           );
         })}
       </ul>
-      {rail ? null : (
+      {rail || dash.isError ? null : (
         <div className={cx("mx-1 mt-5 rounded-[14px] border px-3.5 py-3", cycle ? "border-[var(--wc-cycle-line)] bg-[var(--wc-cycle-bg)]" : "border-wc-line bg-white")}>
           <p className="text-[12px] font-semibold text-wc-ink">{cycle ? cycle.title : "No open AWP cycle"}</p>
-          <p className="text-[12px] text-wc-ink2">{cycle ? `Closes ${close} · ${cycle.days_left} day${cycle.days_left === 1 ? "" : "s"} left` : "Open a cycle when the next AWP is called"}</p>
+          <p className="text-[12px] text-wc-ink2">{cycle ? close ? `Closes ${close} · ${cycle.days_left} day${cycle.days_left === 1 ? "" : "s"} left` : "Open, no closing date set" : "Open a cycle when the next AWP is called"}</p>
         </div>
       )}
       <div className={cx("mx-1 mt-3 flex flex-col gap-1.5 text-[12px]", rail && "items-center")}>
@@ -192,7 +253,7 @@ export function PccShell() {
           <span className="hidden h-9 w-px bg-[var(--wc-rule)] md:block" />
           <div className="leading-tight">
             <p className="text-[19px] font-bold tracking-[0.12em] text-wc-ink">PRAGATI</p>
-            <p className="text-[11.5px] font-medium text-wc-ink2">PCC · ONGC</p>
+            <p className="text-[11.5px] font-medium text-wc-ink2">Project Coordination Cell</p>
           </div>
           <InstituteSwitch />
         </div>
@@ -231,18 +292,16 @@ export function PccShell() {
               <span className="wc-avatar grid size-9 place-items-center rounded-full text-[12.5px] font-bold">{initials(user?.name || "PCC")}</span>
               <span className="hidden text-left leading-tight sm:block">
                 <span className="block text-[13px] font-semibold text-wc-ink">{user?.name || "PCC Officer"}</span>
-                <span className="block text-[11px] text-wc-ink2">Coordinator · AWP Cell</span>
+                <span className="block text-[11px] text-wc-ink2">{roleLabel}</span>
               </span>
               <ChevronDown className="size-4 text-wc-ink2" />
             </button>
             {menuOpen ? (
               <div role="menu" className="pop absolute right-0 z-40 mt-2 w-[250px] rounded-[14px] border border-wc-line bg-white p-2 shadow-wc">
                 <div className="px-3 py-2 text-[12px] text-wc-ink2">
-                  <p className="text-[13px] font-semibold text-wc-ink">{user?.name}</p>
                   <p>
                     {user?.designation || "PCC"} · CPF {user?.cpf}
                   </p>
-                  <p>Coordinator · AWP Cell</p>
                 </div>
                 <hr className="my-1 border-0 border-t border-wc-line-soft" />
                 <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setHelpOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-wc-ink hover:bg-wc-yellow-soft">
@@ -272,7 +331,7 @@ export function PccShell() {
         ) : null}
         <main className="min-w-0 flex-1 rounded-none border-wc-line bg-wc-panel/95 px-4 py-6 shadow-[0_10px_40px_-20px_rgb(150_100_20/0.45)] sm:px-6 lg:mt-1 lg:rounded-[20px] lg:border lg:px-8">
           <div className="mx-auto flex max-w-[1280px] flex-col gap-5">
-            <Outlet />
+            <Outlet context={{ sideMenu: !collapsed }} />
           </div>
         </main>
       </div>

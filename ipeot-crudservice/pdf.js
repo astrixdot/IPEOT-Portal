@@ -49,7 +49,13 @@ export function makePdf(blocks) {
     }
   }
   pages.push(ops.join("\n"));
+  return pdfFile(pages, [595, 842]);
+}
 
+export const pdfText = clean;
+
+/** Wraps page contents, drawn with the fonts F1 and F2, in a PDF file. */
+export function pdfFile(pages, [width, height]) {
   const objs = [];
   objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
   objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
@@ -59,7 +65,7 @@ export function makePdf(blocks) {
     const pageId = 5 + i * 2;
     const contentId = pageId + 1;
     kids.push(`${pageId} 0 R`);
-    objs[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`;
+    objs[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`;
     objs[contentId] = `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`;
   });
   objs[2] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pages.length} >>`;

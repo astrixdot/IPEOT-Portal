@@ -1,5 +1,5 @@
 import { Navigate } from "react-router";
-import { can, isPccCoordinator, isWcCoordinator } from "./access";
+import { can, isMasterApprover, isPccCoordinator, isWcCoordinator } from "./access";
 import { useSession } from "./auth";
 
 export function HomeRedirect() {
@@ -11,6 +11,7 @@ export function HomeRedirect() {
   const dntPermissions = ["DNT_SUBMIT", "DNT_SCRUTINY", "DNT_PORTFOLIO_READ", "CIS_REVIEW", "CISO_REVIEW", "DGC_DECIDE", "CD_APPROVE", "REVIEW_REQUEST"];
   if (user.instituteCode === "DNT" || dntPermissions.some((permission) => user.permissions.includes(permission))) return <Navigate to="/dnt" replace />;
   if (isPccCoordinator(user)) return <Navigate to="/pcc" replace />;
+  if (isMasterApprover(user)) return <Navigate to="/pcc/masters?screen=approvals" replace />;
   if (isWcCoordinator(user)) return <Navigate to="/wc" replace />;
   if (can(user, "dashboards.read")) return <Navigate to="/dashboard" replace />;
   if (can(user, "lims.read")) return <Navigate to="/lims" replace />;

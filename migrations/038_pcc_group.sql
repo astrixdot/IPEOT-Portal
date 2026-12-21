@@ -42,7 +42,7 @@ SELECT i.institute_id, u.user_id, r.role_id, d.department_id
 FROM core.user_account u
 JOIN core.institute i ON i.institute_code = 'IPEOT'
 JOIN master.department d ON d.institute_id = i.institute_id AND d.department_code = 'PCC'
-JOIN core.role r ON r.role_code = 'PCC_AWP_CELL' AND r.institute_id IS NULL
+JOIN core.role r ON r.role_code = 'PCC_AWP_CELL' AND (r.institute_id IS NULL OR r.institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'))
 WHERE u.cpf_no IN ('70108', '94428', '104769', '133540')
   AND NOT EXISTS (
     SELECT 1

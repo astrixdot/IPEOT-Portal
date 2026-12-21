@@ -15,10 +15,6 @@ function Stub({ title, crumb, note }: { title: string; crumb: string; note: stri
   );
 }
 
-export function PccTac() {
-  return <Stub title="TAC · agenda, decisions & presentation" crumb="TAC" note="Compile HOI-cleared proposals into a TAC agenda, record decisions, generate PPT and upload signed minutes. Tables pragati.tac_* are seeded; full presentation builder follows." />;
-}
-
 export function PccReports() {
   return <Stub title="Reports & Closure" crumb="Reports" note="Accession register, WC feedback and website / PCR distribution after report approval — Phase 2 execution module." />;
 }

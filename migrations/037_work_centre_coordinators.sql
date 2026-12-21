@@ -216,7 +216,7 @@ INSERT INTO core.user_role_assignment (institute_id, user_id, role_id, work_cent
 SELECT i.institute_id, u.user_id, r.role_id, u.work_centre_id
 FROM core.user_account u
 JOIN core.institute i ON i.institute_code = 'IPEOT'
-JOIN core.role r ON r.role_code = 'WC_COORDINATOR' AND r.institute_id IS NULL
+JOIN core.role r ON r.role_code = 'WC_COORDINATOR' AND (r.institute_id IS NULL OR r.institute_id = (SELECT ip.institute_id FROM core.institute ip WHERE ip.institute_code = 'IPEOT'))
 WHERE u.cpf_no IN (
   '81575','105442','138236','106001','70328','105893','105025','82312','125668','137117','125103','95810','132407','123345','106109','83094','135450','83122','93187','93158','82051','123410','67854','76257','106026','70235','95811','123546','121851'
 )

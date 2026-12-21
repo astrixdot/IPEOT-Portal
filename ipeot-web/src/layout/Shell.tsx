@@ -88,9 +88,6 @@ function Brand({ collapsed }: { collapsed: boolean }) {
     <div className={cx("flex items-center gap-3 px-3 pt-1 pb-3", collapsed && "justify-center px-1")}>
       {!collapsed ? (
         <div className="min-w-0 leading-tight">
-          <p className="text-[11px] leading-snug text-wc-ink2">
-            <b className="tracking-[0.12em] text-wc-ink">PRAGATI</b> · ONGC
-          </p>
           <p className="text-[11px] text-wc-ink3">System administration</p>
         </div>
       ) : (
