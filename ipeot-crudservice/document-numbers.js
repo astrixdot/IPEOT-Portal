@@ -13,6 +13,13 @@ export function periodFromCycleFinancialYear(fyLabel) {
   return `${label.slice(2, 4)}-${label.slice(5)}`;
 }
 
-export function keepIssuedNumbers(status, proposalNo, acknowledgementNo) {
-  return status !== "DRAFT" && Boolean(proposalNo) && Boolean(acknowledgementNo);
+function periodOfNumber(number) {
+  return String(number || "").split("/")[2] || "";
+}
+
+/** Keep the first issued pair only when the proposal has left draft and the year still matches. */
+export function keepIssuedNumbers(status, proposalNo, acknowledgementNo, period) {
+  if (status === "DRAFT" || !proposalNo || !acknowledgementNo) return false;
+  if (period && (periodOfNumber(proposalNo) !== period || periodOfNumber(acknowledgementNo) !== period)) return false;
+  return true;
 }

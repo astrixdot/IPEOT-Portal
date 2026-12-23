@@ -4,7 +4,7 @@ import { Search, ShieldCheck, X } from "lucide-react";
 import { api, errorText } from "../../api";
 import { useToast } from "../../lib/toast";
 import { cx } from "../../lib/format";
-import { Banner, Btn, Card, Empty, Field, Loading, PageHead, Pill, WC_API, fmtDate, fmtWhen, isoDay, useWcContext, wcInput } from "./wcui";
+import { Banner, Btn, Card, Empty, Field, Loading, PageHead, Pill, WC_API, fmtDate, fmtWhen, isoDay, useWcContext, wcInput, wcTextarea } from "./wcui";
 
 type AccessUser = {
   user_id: number;
@@ -88,6 +88,7 @@ export function WcAccess() {
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [editing, setEditing] = useState<AccessUser | null>(null);
+  const [revoking, setRevoking] = useState<AccessUser | null>(null);
 
   const d = q.data;
   const installations = d?.installations || [];
@@ -158,16 +159,11 @@ export function WcAccess() {
     }
   }
 
-  async function revoke(u: AccessUser) {
-    const reason = window.prompt(`Revoke ${u.full_name}'s access? Give a reason (logged in the audit trail).`, "No longer required");
-    if (reason === null) return;
-    try {
-      await api(`${WC_API}/access/${u.assignment_id}/revoke`, { method: "POST", body: JSON.stringify({ reason }) });
-      toast.push(`Access revoked for ${u.full_name}`, undefined, "success");
-      refresh();
-    } catch (err) {
-      toast.push("Could not revoke", errorText(err), "critical");
-    }
+  async function revoke(u: AccessUser, reason: string) {
+    await api(`${WC_API}/access/${u.assignment_id}/revoke`, { method: "POST", body: JSON.stringify({ reason }) });
+    toast.push(`Access revoked for ${u.full_name}`, undefined, "success");
+    setRevoking(null);
+    refresh();
   }
 
   const users = (d?.users || []).filter((u) => {
@@ -368,7 +364,7 @@ export function WcAccess() {
                                 Edit
                               </button>
                               <span className="text-wc-ink3"> · </span>
-                              <button type="button" className="font-semibold text-wc-red-ink hover:underline" onClick={() => revoke(u)}>
+                              <button type="button" className="font-semibold text-wc-red-ink hover:underline" onClick={() => setRevoking(u)}>
                                 Revoke
                               </button>
                             </>
@@ -389,6 +385,7 @@ export function WcAccess() {
         </>
       )}
       {editing ? <EditAccess user={editing} scopeOptions={scopeOptions} onClose={() => setEditing(null)} onSaved={refresh} /> : null}
+      {revoking ? <RevokeAccess user={revoking} onClose={() => setRevoking(null)} onRevoke={(reason) => revoke(revoking, reason)} /> : null}
     </>
   );
 }
@@ -414,6 +411,65 @@ function PermissionBoxes({ role, value, onChange }: { role: string; value: strin
             </label>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+function RevokeAccess({ user, onClose, onRevoke }: { user: AccessUser; onClose: () => void; onRevoke: (reason: string) => Promise<void> }) {
+  const toast = useToast();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const access = accessType(user.role_code);
+
+  async function save() {
+    const text = reason.trim();
+    if (!text) return;
+    setBusy(true);
+    try {
+      await onRevoke(text);
+    } catch (err) {
+      toast.push("Could not revoke", errorText(err), "critical");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center p-4" role="dialog" aria-modal="true" aria-labelledby="revoke-access-title">
+      <button type="button" className="absolute inset-0 bg-[#3a2a05]/40" onClick={onClose} aria-label="Close" />
+      <div className="pop relative w-full max-w-[520px] rounded-[18px] bg-wc-panel p-6 shadow-2xl">
+        <button type="button" onClick={onClose} className="absolute top-4 right-4 grid size-8 place-items-center rounded-lg hover:bg-wc-yellow-soft" aria-label="Close">
+          <X className="size-5" />
+        </button>
+        <h2 id="revoke-access-title" className="pr-8 text-[17px] font-bold text-wc-ink">
+          Revoke access · {user.full_name}
+        </h2>
+        <p className="mt-1 text-[12.5px] text-wc-ink3">
+          CPF {user.cpf_no} · {access.short}
+          {user.designation ? ` · ${user.designation}` : ""}
+        </p>
+        <p className="mt-3 text-[13px] leading-relaxed text-wc-ink2">
+          This removes {access.short.toLowerCase()} rights for this work centre. The officer is notified, and the reason is kept in the audit trail.
+        </p>
+        <div className="mt-4">
+          <Field label="Reason" req>
+            <textarea
+              className={wcTextarea}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
+              placeholder="Why this access is being withdrawn"
+              autoFocus
+            />
+          </Field>
+        </div>
+        <div className="mt-5 flex justify-end gap-2 border-t border-wc-line-soft pt-4">
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn variant="danger" onClick={save} disabled={busy || !reason.trim()}>
+            {busy ? "Revoking…" : "Revoke access"}
+          </Btn>
+        </div>
       </div>
     </div>
   );

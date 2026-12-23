@@ -1125,7 +1125,7 @@ button.md-stat:hover { border-color: #f2d56a; box-shadow: 0 4px 14px -6px rgb(18
   }
 }
 
-/* Master data menu in the PCC sidebar (wireframe): groups open to list their registers. Same type as the main menu. */
+/* Master data menu in the sidebar: groups open to list their registers. Same type as the main menu. */
 .md-side { margin: 4px 0 6px 20px; padding: 0 0 0 8px; border-left: 1px solid #f0d995; list-style: none; }
 .md-side ul { margin: 2px 0 4px 26px; padding: 0; list-style: none; }
 .md-side-group, .md-side-item { display: flex; width: 100%; align-items: center; gap: 10px; border: 0; border-radius: 12px; background: transparent; text-align: left; cursor: pointer; color: var(--color-wc-ink2); }

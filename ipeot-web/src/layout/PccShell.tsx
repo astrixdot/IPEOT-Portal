@@ -1,23 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
   BookOpen,
   Building2,
   CalendarRange,
-  BadgeCheck,
   ChevronDown,
-  ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   ClipboardList,
   FileBarChart,
-  FileText,
-  Flag,
   FolderKanban,
-  History,
-  Users,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
@@ -32,7 +26,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { can, isMasterApprover, isPccCoordinator } from "../access";
-import { SECTIONS, TITLES, screenOf, sectionOf } from "../pages/masters/sections";
+import { MasterDataNav } from "./MasterDataNav";
 import { useSession } from "../auth";
 import { cx, initials } from "../lib/format";
 import { Count, RigSkyline } from "../pages/wc/wcui";
@@ -41,9 +35,6 @@ import { InstituteSwitch } from "./InstituteSwitch";
 
 type BadgeKey = "inbox" | "actions";
 type NavItem = { to: string; label: string; icon: typeof Bell; end?: boolean; badgeKey?: BadgeKey; divider?: boolean; permission?: string };
-
-/** Master data groups, as in the wireframe: they open under "Master data" in the sidebar. */
-const GROUP_ICONS: Record<string, typeof Bell> = { home: LayoutGrid, approvals: BadgeCheck, people: Users, organisation: Building2, studies: FileText, workflow: Flag, log: History };
 
 const NAV: NavItem[] = [
   { to: "/pcc", label: "Dashboard", icon: LayoutDashboard, end: true, permission: "PCC_DASHBOARD" },
@@ -73,13 +64,8 @@ export function PccShell() {
   const [aiOpen, setAiOpen] = useState(false);
   const [q, setQ] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
-  const [params] = useSearchParams();
   const onMasters = location.pathname.startsWith("/pcc/masters");
   const approver = isMasterApprover(user);
-  const mdScreen = screenOf(params.toString());
-  const mdSection = sectionOf(mdScreen === "approvals" && !approver ? "home" : mdScreen).id;
-  const [mdOpen, setMdOpen] = useState<string | null>(mdSection);
-  useEffect(() => setMdOpen(mdSection), [mdSection]);
   // Same query, and so the same cache, as the Approvals tab on the page.
   const mdChanges = useQuery({
     queryKey: ["md-changes", user?.instituteId],
@@ -144,46 +130,6 @@ export function PccShell() {
     ? new Date(cycle.submission_close_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     : null;
 
-  const goMd = (screen: string) => (setNavOpen(false), navigate(screen === "home" ? "/pcc/masters" : `/pcc/masters?screen=${screen}`));
-  const masterGroups = () => (
-    <ul className="md-side" aria-label="Master data">
-      {SECTIONS.filter((group) => group.id !== "approvals" || approver).map((group) => {
-        const Icon = GROUP_ICONS[group.id] || LayoutGrid;
-        const single = group.screens.length === 1;
-        const open = !single && mdOpen === group.id;
-        const here = mdSection === group.id;
-        const count = group.id === "approvals" ? mdPending : single ? 0 : group.screens.length;
-        return (
-          <li key={group.id}>
-            <button
-              type="button"
-              className={cx("md-side-group", here && "here", single && here && "on")}
-              aria-expanded={single ? undefined : open}
-              aria-current={single && here ? "page" : undefined}
-              onClick={() => (single ? goMd(group.screens[0]) : setMdOpen(open ? null : group.id))}
-            >
-              <Icon className="size-[17px] shrink-0 text-[#6b5320]" strokeWidth={1.8} />
-              <span className="flex-1 whitespace-nowrap">{group.label}</span>
-              {count ? <span className={cx("md-side-n", group.id === "approvals" && "gold")}>{count}</span> : null}
-              {single ? null : <ChevronRight className={cx("size-[14px] shrink-0 text-wc-ink3 transition-transform", open && "rotate-90")} />}
-            </button>
-            {open ? (
-              <ul>
-                {group.screens.map((id) => (
-                  <li key={id}>
-                    <button type="button" className={cx("md-side-item", mdScreen === id && "on")} aria-current={mdScreen === id ? "page" : undefined} onClick={() => goMd(id)}>
-                      {TITLES[id]}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </li>
-        );
-      })}
-    </ul>
-  );
-
   const sidebar = (rail: boolean) => (
     <nav aria-label="PCC navigation" className={cx("relative flex h-full flex-col overflow-x-hidden overflow-y-auto pt-4 pb-0 scroll-thin", rail ? "px-2" : "px-3")}>
       <ul className="flex flex-col gap-0.5">
@@ -209,7 +155,7 @@ export function PccShell() {
                 {!rail && badge ? <Count n={badge} /> : null}
                 {rail && badge ? <i className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-wc-gold" /> : null}
               </NavLink>
-              {item.to === "/pcc/masters" && onMasters && !rail ? masterGroups() : null}
+              {item.to === "/pcc/masters" && onMasters && !rail ? <MasterDataNav basePath="/pcc/masters" approver={approver} pending={mdPending} onNavigate={() => setNavOpen(false)} /> : null}
               {item.divider ? <hr className={cx("my-2 border-0 border-t border-[#f0d995]", rail ? "mx-1" : "mx-3")} /> : null}
             </li>
           );

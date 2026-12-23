@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
@@ -27,8 +27,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
-import { can, isPccCoordinator, isWcCoordinator } from "../access";
+import { can, isMasterApprover, isPccCoordinator, isWcCoordinator } from "../access";
 import { useSession } from "../auth";
+import { MasterDataNav } from "./MasterDataNav";
 import { ImpersonationBar } from "./ImpersonationBar";
 import { InstituteSwitch } from "./InstituteSwitch";
 import { cx, initials } from "../lib/format";
@@ -152,6 +153,7 @@ function NavGroup({
 export function Shell() {
   const session = useSession();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const isMobile = useMediaQuery("(max-width: 1023px)");
   const isLaptop = useMediaQuery("(min-width: 1024px) and (max-width: 1279px)");
@@ -197,6 +199,14 @@ export function Shell() {
   const sidebarCollapsed = isMobile ? false : collapsed || isLaptop;
   const pending = dashboard.data?.data.myPendingTasks || 0;
   const unread = useMemo(() => (notices.data?.data || []).filter((n) => !n.readAt).length, [notices.data]);
+  const onMasters = location.pathname.startsWith("/admin/masters");
+  const approver = isMasterApprover(user);
+  const mdChanges = useQuery({
+    queryKey: ["md-changes", user?.managingInstitute?.id || user?.instituteId],
+    enabled: Boolean(user && onMasters && approver),
+    queryFn: () => api<{ data: Array<{ status: string }> }>("/api/crud/v1/admin/changes"),
+  });
+  const mdPending = (mdChanges.data?.data || []).filter((row) => row.status === "PENDING").length;
 
   if (!user) return null;
 
@@ -244,7 +254,36 @@ export function Shell() {
             ) : null}
           </>
         )}
-        <NavGroup title="Admin" items={admin} collapsed={rail} pending={pending} onNavigate={() => setMobileOpen(false)} />
+        {admin.length === 0 ? null : (
+          <div>
+            {!rail ? <p className="px-4 pb-1.5 text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">Admin</p> : <div className="mx-auto mb-2 h-px w-6 bg-[var(--wc-rule)]" />}
+            <ul className="space-y-0.5 px-2">
+              {admin.map((item) => (
+                <li key={item.to}>
+                  <NavLink
+                    to={item.to}
+                    end={item.end}
+                    onClick={() => setMobileOpen(false)}
+                    title={rail ? item.label : undefined}
+                    className={({ isActive }) =>
+                      cx(
+                        "group relative flex items-center gap-3 rounded-[12px] py-2.5 text-[13.5px] transition",
+                        rail ? "justify-center px-2" : "px-3",
+                        isActive ? "wc-nav-on" : "text-wc-ink2 hover:bg-[var(--wc-nav-hover)]",
+                      )
+                    }
+                  >
+                    <item.icon className="size-[18px] shrink-0 text-[#6b5320]" strokeWidth={1.8} aria-hidden />
+                    {rail ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
+                  </NavLink>
+                  {item.to === "/admin/masters" && onMasters && !rail ? (
+                    <MasterDataNav basePath="/admin/masters" approver={approver} pending={mdPending} onNavigate={() => setMobileOpen(false)} />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       {!isMobile ? (
         <button
@@ -324,7 +363,7 @@ export function Shell() {
           </div>
         ) : null}
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 print-full">
-          <Outlet />
+          <Outlet context={{ sideMenu: !rail }} />
         </main>
       </div>
     </div>

@@ -788,7 +788,7 @@ router.post(
     for (const row of ready.rows) {
       let proposalNo = row.proposal_no;
       let ackNo = row.acknowledgement_no;
-      if (!keepIssuedNumbers(row.status, proposalNo, ackNo)) {
+      if (!keepIssuedNumbers(row.status, proposalNo, ackNo, period)) {
         proposalNo = (await c.query(`SELECT core.next_document_no($1,'AWP',$2) AS n`, [iid, period])).rows[0].n;
         ackNo = (await c.query(`SELECT core.next_document_no($1,'ACK',$2) AS n`, [iid, period])).rows[0].n;
       }
@@ -1289,11 +1289,12 @@ async function submitUnscheduled(c, user, proposalId) {
   const row = current.rows[0];
   let proposalNo = row.proposal_no;
   let acknowledgementNo = row.acknowledgement_no;
-  if (!keepIssuedNumbers(row.status, proposalNo, acknowledgementNo)) {
+  const period = (await c.query(`SELECT core.current_period_key($1) AS p`, [iid])).rows[0].p;
+  if (!keepIssuedNumbers(row.status, proposalNo, acknowledgementNo, period)) {
     const seq = await c.query(
-      `SELECT core.next_document_no($1, 'UNS', core.current_period_key($1)) AS proposal_no,
-              core.next_document_no($1, 'ACK', core.current_period_key($1)) AS acknowledgement_no`,
-      [iid],
+      `SELECT core.next_document_no($1, 'UNS', $2) AS proposal_no,
+              core.next_document_no($1, 'ACK', $2) AS acknowledgement_no`,
+      [iid, period],
     );
     proposalNo = seq.rows[0].proposal_no;
     acknowledgementNo = seq.rows[0].acknowledgement_no;
@@ -1834,10 +1835,12 @@ router.post(
   requirePerm("WC_USER_AUTHORIZE"),
   handleTx(async (c, req) => {
     const user = req.session.user;
+    const reason = String(req.body?.reason || "").trim();
+    if (!reason) throw fail(400, "Give a reason for revoking access", "reason_required");
     const r = await c.query(
       `UPDATE core.user_role_assignment SET is_active = false, revoked_at = now(), revoked_by = $2, revoke_reason = $3, updated_at = now()
        WHERE assignment_id = $1 AND work_centre_id = $4 AND revoked_at IS NULL RETURNING assignment_id`,
-      [req.params.assignmentId, user.id, req.body?.reason || "Revoked by coordinator", wcId(user)],
+      [req.params.assignmentId, user.id, reason, wcId(user)],
     );
     if (!r.rows[0]) throw fail(404, "Access not found", "not_found");
     const holder = await c.query(`SELECT user_id FROM core.user_role_assignment WHERE assignment_id = $1`, [req.params.assignmentId]);
@@ -1845,10 +1848,10 @@ router.post(
       await c.query(
         `INSERT INTO notif.notification (institute_id, user_id, event_code, channel, subject, body, status, notification_type, from_label)
          VALUES ($1,$2,'ACCESS_REVOKED','IN_APP','Portal access revoked',$3,'UNREAD','Update',$4)`,
-        [instituteId(user), holder.rows[0].user_id, req.body?.reason || "Your work centre access was revoked.", `${user.name} · Coordinator`],
+        [instituteId(user), holder.rows[0].user_id, reason, `${user.name} · Coordinator`],
       );
     }
-    await audit(c, user, "REVOKE", "core", "user_role_assignment", req.params.assignmentId, { reason: req.body?.reason });
+    await audit(c, user, "REVOKE", "core", "user_role_assignment", req.params.assignmentId, { reason });
   }),
 );
 

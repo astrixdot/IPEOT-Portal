@@ -1,6 +1,6 @@
 import type { Screen } from "./types";
 
-/** Master data in the sidebar. A section with several registers shows them as tabs on the page. */
+/** Master data in the sidebar. A section with several registers lists them under the group. */
 export const SECTIONS: Array<{ id: string; label: string; sub: string; screens: Screen[] }> = [
   { id: "home", label: "Overview", sub: "At a glance", screens: ["home"] },
   { id: "approvals", label: "Approvals", sub: "I/C PCC and L-II", screens: ["approvals"] },

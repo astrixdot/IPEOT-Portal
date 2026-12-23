@@ -102,12 +102,10 @@ export function MasterDataPage() {
   const asked = screenOf(params.toString());
   const screen = asked === "approvals" && !approver ? "home" : asked;
   const section = sectionOf(screen);
-  // The PCC sidebar lists the sections. The administrator's does not, so the page does.
   const inPcc = useLocation().pathname.startsWith("/pcc");
-  // In the PCC portal the groups and their registers sit in the sidebar, as in the wireframe.
-  // The tabs stay for the administrator, a collapsed sidebar and narrow screens.
+  // The groups and their registers sit in the sidebar. The tabs stay for a collapsed sidebar and narrow screens.
   const outlet = useOutletContext<{ sideMenu?: boolean } | undefined>();
-  const sideMenu = Boolean(inPcc && outlet?.sideMenu);
+  const sideMenu = Boolean(outlet?.sideMenu);
   const [q, setQ] = useState("");
   const [dept, setDept] = useState("all");
   const [panel, setPanel] = useState<Panel | null>(null);
