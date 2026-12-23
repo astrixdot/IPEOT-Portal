@@ -1,5 +1,7 @@
 -- 050: login reads the grant that was saved, L-2 can submit unscheduled work,
 -- and coordinator handover can be applied only after the named approvals.
+-- A privilege an administrator takes away from one assignment is left out of
+-- that assignment only. The same permission from another role still counts.
 -- Safe to run more than once.
 
 BEGIN;
@@ -83,13 +85,20 @@ BEGIN
       FROM roles ro
       JOIN core.role_permission rp ON rp.role_id = ro.role_id
       JOIN core.permission p ON p.permission_id = rp.permission_id
-      WHERE ro.code NOT IN ('L3_PROPOSER', 'WC_L2', 'WC_VIEWER')
+      WHERE (ro.code NOT IN ('L3_PROPOSER', 'WC_L2', 'WC_VIEWER')
          OR COALESCE(pg_catalog.cardinality(ro.permission_codes), 0) = 0
          OR (
            (p.permission_code <> 'PROPOSAL_SUBMIT_UNSCHEDULED' OR 'SUBMIT_UNSCHEDULED' = ANY (ro.permission_codes))
            AND (p.permission_code <> 'HISTORY_READ' OR 'VIEW_REPORTS' = ANY (ro.permission_codes))
            AND (p.permission_code <> 'FEEDBACK_SUBMIT' OR 'GIVE_FEEDBACK' = ANY (ro.permission_codes))
          )
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM core.assignment_permission_override deny
+          WHERE deny.assignment_id = ro.assignment_id
+            AND deny.permission_id = p.permission_id
+            AND NOT deny.is_granted
+        )
       UNION
       SELECT p.permission_code
       FROM roles ro

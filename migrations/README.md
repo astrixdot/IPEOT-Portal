@@ -1,7 +1,7 @@
 # IPEOT database migrations
 
 The database is first loaded from `ipeot.sql`, which already holds everything up to `021`.
-Bring it up to date with `./scripts/apply-pragati.sh` (all of `022`–`048`) or `./scripts/apply-pragati.sh 046 048`.
+Bring it up to date with `./scripts/apply-pragati.sh` (all of `022`–`050`, skipping the archived numbers) or `./scripts/apply-pragati.sh 046 048`.
 Older and withdrawn scripts are in `archive/` for reference only; see `archive/README.md`.
 
 ## Phase 0 (second institute, before row-level security)
@@ -155,3 +155,13 @@ Proposals follow Master data → Approval route. Every route enters at PCC routi
 ## AWP registers (040)
 
 `040` loads the annual work programmes. Its closing section marks the 18 April 2026 workbook's accepted 2026-27 lines as approved: the numbered filing is kept, it takes the revised title and the workbook decision, and the unnumbered copy is removed. A second run leaves an already approved filing alone.
+
+## Later corrections, folded in
+
+`046` also loads the laboratory tests from `IPEOT Labs Tests Merged.xlsx`. `048` also rewrites a scheduled proposal number so its year matches the cycle financial year. `050` also leaves out a privilege an administrator has taken away from one assignment. The earlier separate scripts `051`, `052` and `053` are in `archive/`.
+
+`049` copies a PCC return notice to the current coordinator and the person who submitted, when the coordinator id stored on the proposal is an earlier officer.
+
+## User access and handover (050)
+
+`050` makes sign-in read the grant that was saved, lets an L-2 officer submit unscheduled work, and applies a coordinator handover only after the named approvals. Reverse it with `migrations/down/050_user_access_and_handover.sql`.

@@ -7,6 +7,9 @@ These scripts are kept for reference only. Do not apply them.
   which `035` removes again.
 - `045_wireframe_designations.sql`: replaced seven designations with those drawn on the master data wireframe. The data
   follows the organogram in the Unified IPEOT Portal folder, so it was withdrawn; `046` restores the organogram values.
+- `051_assignment_privileges.sql`: folded into `050`. Sign-in now leaves out a privilege taken away from one assignment.
+- `052_cycle_year_in_proposal_numbers.sql`: folded into `048`. A scheduled number takes the cycle financial year.
+- `053_lab_tests_from_merged_list.sql`: folded into `046`. The laboratory tests come from the merged workbook.
 
 To bring a database loaded from `ipeot.sql` up to date, run `./scripts/apply-pragati.sh`.
 

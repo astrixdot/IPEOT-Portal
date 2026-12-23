@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Brings a database loaded from ipeot.sql up to date: applies migrations/022 … 048 in order.
+# Brings a database loaded from ipeot.sql up to date: applies migrations/022 … 050 in order.
+# Archived numbers (045, 051, 052, 053) are skipped because those files are no longer in migrations/.
 # ipeot.sql already contains everything up to 021; those scripts are kept in migrations/archive for reference.
 #
 #   ./scripts/apply-pragati.sh                     # container ipeot-postgres, database ipeot
