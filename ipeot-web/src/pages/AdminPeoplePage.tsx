@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Download, LogIn, Plus, Power, Search, ShieldCheck, UserPlus, Users, UserX, X } from "lucide-react";
 import { api, errorText } from "../api";
+import { isMasterApprover } from "../access";
 import { useSession } from "../auth";
 import { cx } from "../lib/format";
 import { useToast } from "../lib/toast";
@@ -30,13 +31,27 @@ type Dialog =
   | { kind: "revoke"; person: Person; grant: Grant }
   | null;
 
-export function AdminPeoplePage() {
+export function AdminPeoplePage({
+  embedded = false,
+  workflow: given,
+  allowImpersonate,
+  readOnly = false,
+}: {
+  embedded?: boolean;
+  workflow?: { id: number; code: string; name: string };
+  allowImpersonate?: boolean;
+  readOnly?: boolean;
+} = {}) {
   const session = useSession();
   const user = session.data?.user;
   const admin = Boolean(user && !user.impersonator && user.roles.some((role) => role.code === "SYS_ADMIN" || role.code === "ADMIN"));
-  const workflow = user?.managingInstitute;
+  const pcc = Boolean(user && !user.impersonator && user.roles.some((role) => role.code === "PCC_AWP_CELL"));
+  const reader = Boolean(embedded && user && !user.impersonator && (admin || pcc || isMasterApprover(user)));
+  const workflow = given || user?.managingInstitute;
   const scope = workflow?.id;
-  const enabled = Boolean(admin && scope);
+  const enabled = Boolean((embedded ? reader : admin) && scope);
+  const canImpersonate = allowImpersonate ?? admin;
+  const canEdit = !readOnly && (admin || pcc);
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -105,6 +120,7 @@ export function AdminPeoplePage() {
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: ["admin-users", scope] });
     await queryClient.invalidateQueries({ queryKey: ["admin-roles", scope] });
+    await queryClient.invalidateQueries({ queryKey: ["md-users"] });
   }
 
   const impersonate = useMutation({
@@ -148,7 +164,8 @@ export function AdminPeoplePage() {
     URL.revokeObjectURL(url);
   }
 
-  if (!admin) return <Banner tone="red">This page is for the portal administrator.</Banner>;
+  if (!embedded && !admin) return <Banner tone="red">This page is for the portal administrator.</Banner>;
+  if (embedded && !reader) return <Banner tone="red">This page is for the PCC coordinator.</Banner>;
   if (!workflow) {
     return (
       <div>
@@ -168,20 +185,24 @@ export function AdminPeoplePage() {
     <div className="flex flex-col gap-5">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-[12px] font-semibold tracking-[0.14em] text-wc-gold uppercase">{workflow.code} · People & access</p>
-          <h1 className="mt-1 text-[28px] font-bold text-wc-ink">People in {workflow.name}</h1>
-          <p className="mt-1 max-w-2xl text-sm text-wc-ink2">
-            Add officers from the corporate directory, give each one a role at a place with the privileges it needs, and keep access dated. Every change is logged in the audit trail.
-          </p>
-        </div>
+        {embedded ? <span /> : (
+          <div>
+            <p className="text-[12px] font-semibold tracking-[0.14em] text-wc-gold uppercase">{workflow.code} · People & access</p>
+            <h1 className="mt-1 text-[28px] font-bold text-wc-ink">People in {workflow.name}</h1>
+            <p className="mt-1 max-w-2xl text-sm text-wc-ink2">
+              Add officers from the corporate directory, give each one a role at a place with the privileges it needs, and keep access dated. Every change is logged in the audit trail.
+            </p>
+          </div>
+        )}
         <div className="flex gap-2">
           <Btn onClick={exportCsv} disabled={!filtered.length}>
             <Download className="size-4 text-wc-gold" /> Export list
           </Btn>
-          <Btn variant="primary" onClick={() => setDialog({ kind: "add" })} disabled={!ready}>
-            <UserPlus className="size-4" /> Add officer
-          </Btn>
+          {canEdit ? (
+            <Btn variant="primary" onClick={() => setDialog({ kind: "add" })} disabled={!ready}>
+              <UserPlus className="size-4" /> Add officer
+            </Btn>
+          ) : null}
         </div>
       </div>
 
@@ -282,7 +303,7 @@ export function AdminPeoplePage() {
         ) : loading ? (
           <Loading />
         ) : (
-          <div className="md-sheet overflow-x-auto">
+          <div className="md-sheet people-table">
             <table className="w-full text-left text-[13px]">
               <thead>
                 <tr className="border-b border-wc-line-soft bg-wc-panel text-[11.5px] tracking-wide text-wc-ink3 uppercase">
@@ -292,7 +313,7 @@ export function AdminPeoplePage() {
                   <th className="px-3 py-2.5 font-semibold">Place</th>
                   <th className="px-3 py-2.5 font-semibold">Status</th>
                   <th className="px-3 py-2.5 font-semibold">Last sign-in</th>
-                  <th className="px-5 py-2.5" />
+                  <th className="act px-5 py-2.5" />
                 </tr>
               </thead>
               <tbody>
@@ -332,7 +353,7 @@ export function AdminPeoplePage() {
                       <PersonStatus person={person} />
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap text-wc-ink2">{person.lastLoginAt ? fmtWhen(person.lastLoginAt) : "Never"}</td>
-                    <td className="px-5 py-3 text-right whitespace-nowrap">
+                    <td className="act px-5 py-3 text-right whitespace-nowrap">
                       <button
                         type="button"
                         className="font-semibold text-wc-gold hover:underline"
@@ -341,9 +362,9 @@ export function AdminPeoplePage() {
                           setOpenId(person.id);
                         }}
                       >
-                        Manage
+                        {canEdit ? "Manage" : "Open"}
                       </button>
-                      {person.active ? (
+                      {canEdit && person.active ? (
                         <>
                           <span className="text-wc-ink3"> · </span>
                           <button
@@ -395,6 +416,8 @@ export function AdminPeoplePage() {
           roles={roleList}
           self={open.id === user?.id}
           busy={impersonate.isPending || setActive.isPending}
+          canImpersonate={canImpersonate}
+          readOnly={!canEdit}
           onClose={() => setOpenId(null)}
           onGrant={() => setDialog({ kind: "grant", person: open })}
           onEdit={(grant) => setDialog({ kind: "edit", person: open, grant })}
@@ -491,6 +514,8 @@ function PersonDrawer({
   roles,
   self,
   busy,
+  canImpersonate,
+  readOnly,
   onClose,
   onGrant,
   onEdit,
@@ -502,6 +527,8 @@ function PersonDrawer({
   roles: Role[];
   self: boolean;
   busy: boolean;
+  canImpersonate: boolean;
+  readOnly: boolean;
   onClose: () => void;
   onGrant: () => void;
   onEdit: (grant: Grant) => void;
@@ -544,7 +571,7 @@ function PersonDrawer({
 
           <div className="mt-6 mb-3 flex items-center justify-between">
             <h3 className="text-[12px] font-semibold tracking-wide text-wc-ink3 uppercase">Access · {person.assignments.length}</h3>
-            {person.active ? (
+            {!readOnly && person.active ? (
               <Btn className="h-8 px-3" onClick={onGrant}>
                 <Plus className="size-4 text-wc-gold" /> Add role
               </Btn>
@@ -553,7 +580,7 @@ function PersonDrawer({
           {person.assignments.length ? (
             <ul className="flex flex-col gap-3">
               {person.assignments.map((grant) => (
-                <GrantCard key={grant.id} grant={grant} roles={roles} onEdit={() => onEdit(grant)} onRevoke={() => onRevoke(grant)} />
+                <GrantCard key={grant.id} grant={grant} roles={roles} readOnly={readOnly} onEdit={() => onEdit(grant)} onRevoke={() => onRevoke(grant)} />
               ))}
             </ul>
           ) : (
@@ -561,20 +588,26 @@ function PersonDrawer({
           )}
         </div>
 
-        <footer className="flex flex-wrap gap-2 border-t border-wc-line-soft px-6 py-4">
-          <Btn onClick={onImpersonate} disabled={busy || self || !person.active || !person.assignments.length} title={self ? "This is you" : undefined}>
-            <LogIn className="size-4 text-wc-gold" /> Open the portal as this person
-          </Btn>
-          <Btn variant={person.active ? "danger" : "outline"} onClick={onToggleActive} disabled={busy || self}>
-            <Power className="size-4" /> {person.active ? "Deactivate account" : "Reactivate account"}
-          </Btn>
-        </footer>
+        {canImpersonate || !readOnly ? (
+          <footer className="flex flex-wrap gap-2 border-t border-wc-line-soft px-6 py-4">
+            {canImpersonate ? (
+              <Btn onClick={onImpersonate} disabled={busy || self || !person.active || !person.assignments.length} title={self ? "This is you" : undefined}>
+                <LogIn className="size-4 text-wc-gold" /> Open the portal as this person
+              </Btn>
+            ) : null}
+            {readOnly ? null : (
+              <Btn variant={person.active ? "danger" : "outline"} onClick={onToggleActive} disabled={busy || self}>
+                <Power className="size-4" /> {person.active ? "Deactivate account" : "Reactivate account"}
+              </Btn>
+            )}
+          </footer>
+        ) : null}
       </aside>
     </div>
   );
 }
 
-function GrantCard({ grant, roles, onEdit, onRevoke }: { grant: Grant; roles: Role[]; onEdit: () => void; onRevoke: () => void }) {
+function GrantCard({ grant, roles, readOnly, onEdit, onRevoke }: { grant: Grant; roles: Role[]; readOnly: boolean; onEdit: () => void; onRevoke: () => void }) {
   const level = grantLevel(grant, roles);
   return (
     <li className="rounded-[14px] border border-wc-line bg-white p-4">
@@ -592,15 +625,17 @@ function GrantCard({ grant, roles, onEdit, onRevoke }: { grant: Grant; roles: Ro
             {grant.scopeLabel || (grant.installationIds.length ? `${grant.installationIds.length} installation(s)` : grant.workCentreId ? "Whole work centre" : grant.departmentId ? "Whole department" : "")}
           </p>
         </div>
-        <div className="shrink-0 text-right text-[12.5px] whitespace-nowrap">
-          <button type="button" className="font-semibold text-wc-gold hover:underline" onClick={onEdit}>
-            Edit
-          </button>
-          <span className="text-wc-ink3"> · </span>
-          <button type="button" className="font-semibold text-wc-red-ink hover:underline" onClick={onRevoke}>
-            Revoke
-          </button>
-        </div>
+        {readOnly ? null : (
+          <div className="shrink-0 text-right text-[12.5px] whitespace-nowrap">
+            <button type="button" className="font-semibold text-wc-gold hover:underline" onClick={onEdit}>
+              Edit
+            </button>
+            <span className="text-wc-ink3"> · </span>
+            <button type="button" className="font-semibold text-wc-red-ink hover:underline" onClick={onRevoke}>
+              Revoke
+            </button>
+          </div>
+        )}
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-wc-line-soft pt-3 text-[12px]">
         <dt className="text-wc-ink3">Valid</dt>

@@ -11,9 +11,10 @@ import { useSession } from "../auth";
 import { useToast } from "../lib/toast";
 import type { Department, PortalUser, ProjectType, WorkCentre } from "../types";
 import { Banner, formatWhen } from "../ui";
+import { AdminPeoplePage } from "./AdminPeoplePage";
 import { Approvals, ChangeDrawer } from "./masters/Approvals";
 import { BulkUpload } from "./masters/BulkUpload";
-import { EntryForm, GrantDelegation, GrantRole, UserDrawer, durationText, type Entry, type Value } from "./masters/forms";
+import { EntryForm, GrantDelegation, GrantRole, durationText, type Entry, type Value } from "./masters/forms";
 import { Meter, SearchBox, Sheet, StatTiles, Tabs, Tag, ViewToggle, Who, YesNo, daysLeft, fmtDate, today, useView } from "./masters/parts";
 import { SECTIONS, TITLES, screenOf, sectionOf } from "./masters/sections";
 import type {
@@ -24,7 +25,7 @@ import type {
 const SUBTITLES: Partial<Record<Screen, string>> = {
   home: "The registers behind every proposal.",
   approvals: "An edit to a department, study type, laboratory, category or template waits here for the I/C PCC. A change to the approval route waits for Head TSG (L-II). Nothing changes until it is approved.",
-  users: "Look up an existing officer by CPF. Set the role, its unit and how long it lasts.",
+  users: "Add officers, give each one a role at a place with the privileges it needs, and keep access dated.",
   delegation: "Another officer acts in the role until the end date.",
   departments: "Each department owns its study types and laboratories.",
   centres: "Each installation belongs to one work centre.",
@@ -68,7 +69,6 @@ type Panel =
   | { kind: "bulk"; register: RegisterKey; title: string }
   | { kind: "grant"; officer?: PortalUser; roleCode?: string; centreId?: number }
   | { kind: "delegation" }
-  | { kind: "user"; id: number }
   | { kind: "change"; id: number };
 
 /** "Dept-I: Production Engineering" sits beside its code, so the prefix would say the same thing twice. */
@@ -211,7 +211,6 @@ export function MasterDataPage() {
   };
 
   const add: Partial<Record<Screen, { label: string; run: () => void }>> = {
-    users: { label: "Grant a role", run: () => setPanel({ kind: "grant" }) },
     delegation: { label: "Add delegation", run: () => setPanel({ kind: "delegation" }) },
     departments: { label: "Add department", run: () => open(departmentEntry()) },
     types: { label: "Add study type", run: () => open(typeEntry(deptOptions, undefined, dept === "all" ? undefined : dept)) },
@@ -235,8 +234,6 @@ export function MasterDataPage() {
   const failed = all.find((query) => query.isError);
   const loading = all.some((query) => query.isLoading);
   const current = panel?.kind === "change" ? changeRows.find((row) => row.id === panel.id) : null;
-  const person = panel?.kind === "user" ? userRows.find((row) => row.id === panel.id) : null;
-
   return (
     <div className="md-app">
         <header className="md-head">
@@ -246,7 +243,7 @@ export function MasterDataPage() {
             <p>{SUBTITLES[screen] || "Changes that wait for a decision, and those already decided."}</p>
           </div>
           <div className="md-tools">
-            {screen === "home" ? <Finder value={q} onChange={setQ} hits={finderHits()} onPick={(hit) => go(hit.screen, "all", hit.query)} /> : SEARCH[screen] ? <SearchBox value={q} onChange={setQ} label={SEARCH[screen]!} /> : null}
+            {screen === "home" ? <Finder value={q} onChange={setQ} hits={finderHits()} onPick={(hit) => go(hit.screen, "all", hit.query)} /> : screen !== "users" && SEARCH[screen] ? <SearchBox value={q} onChange={setQ} label={SEARCH[screen]!} /> : null}
             {canEdit && add[screen] ? <button type="button" className="md-btn primary" onClick={add[screen]!.run}><Plus size={15} aria-hidden="true" /> {add[screen]!.label}</button> : null}
           </div>
         </header>
@@ -302,7 +299,18 @@ export function MasterDataPage() {
               />
             ) : null}
             {screen === "approvals" ? <Approvals rows={changeRows} onOpen={(id) => setPanel({ kind: "change", id })} /> : null}
-            {screen === "users" ? <Users rows={userRows.filter((row) => hit(row.name, row.cpf, row.place, row.designation, ...row.assignments.map((item) => item.roleName)))} onOpen={(id) => setPanel({ kind: "user", id })} onGrant={canEdit ? (officer) => setPanel({ kind: "grant", officer }) : undefined} /> : null}
+            {screen === "users" && scope ? (
+              <AdminPeoplePage
+                embedded
+                allowImpersonate={admin}
+                readOnly={!canEdit}
+                workflow={{
+                  id: scope,
+                  code: user?.managingInstitute?.code || user?.instituteCode || "IPEOT",
+                  name: user?.managingInstitute?.name || user?.instituteName || "IPEOT",
+                }}
+              />
+            ) : null}
             {screen === "delegation" ? <Delegations rows={(delegations.data?.data || []).filter((row) => hit(row.fromName, row.toName, row.role, row.reason))} canEdit={canEdit} onDone={said} /> : null}
             {screen === "departments" ? <Departments ctx={ctx} view={deptView} rows={deptRows.filter((row) => hit(row.code, row.name, row.head, row.section))} onStudies={(code) => go("types", code)} onLabs={(code) => go("labs", code)} /> : null}
             {screen === "centres" ? <Centres ctx={ctx} rows={centreRows.filter((row) => hit(row.code, row.name, row.type, row.coordinator, ...(row.installations || []).map((site) => site.name)))} onBulk={() => openBulk("installations", "installations")} /> : null}
@@ -353,7 +361,6 @@ export function MasterDataPage() {
         {panel?.kind === "bulk" && info ? <BulkUpload register={panel.register} info={info[panel.register]} title={panel.title} onClose={close} onDone={(change) => done(change)} /> : null}
         {panel?.kind === "grant" ? <GrantRole roles={roleRows} departments={deptRows} centres={centreRows} start={panel} onDone={done} onClose={close} /> : null}
         {panel?.kind === "delegation" ? <GrantDelegation onDone={done} onClose={close} /> : null}
-        {person ? <UserDrawer user={person} roles={roleRows} canEdit={canEdit} onGrant={() => setPanel({ kind: "grant", officer: person })} onDone={done} onClose={close} /> : null}
         {current ? <ChangeDrawer change={current} onDone={said} onClose={close} /> : null}
     </div>
   );
@@ -613,35 +620,6 @@ function Home({ tiles, attention, studies, roles, recent, shortcuts, onOpen }: {
         <header><h2>Shortcuts</h2><span className="md-quiet">Common jobs for the PCC cell</span></header>
         <div className="md-shortcuts">{shortcuts.map((item) => <button key={item.label} type="button" className="md-btn" onClick={item.run}>{item.icon}{item.label}</button>)}</div>
       </section>
-    </>
-  );
-}
-
-function Users({ rows, onOpen, onGrant }: { rows: PortalUser[]; onOpen: (id: number) => void; onGrant?: (user: PortalUser) => void }) {
-  const [role, setRole] = useState("all");
-  const names = [...new Set(rows.flatMap((row) => row.assignments.map((item) => item.roleName)))].sort();
-  const shown = role === "all" ? rows : role === "none" ? rows.filter((row) => !row.assignments.length) : rows.filter((row) => row.assignments.some((item) => item.roleName === role));
-  const waiting = rows.filter((row) => row.active && !row.assignments.length);
-  return (
-    <>
-      {waiting.length ? (
-        <div className="md-banner warn">
-          <i aria-hidden="true"><AlertTriangle size={17} /></i>
-          <div><b>{waiting.length === 1 ? "1 user is awaiting a role" : `${waiting.length} users are awaiting a role`}</b>{waiting.slice(0, 3).map((row) => `${row.name} · CPF ${row.cpf}`).join("; ")}{waiting.length > 3 ? " …" : ""}</div>
-          {onGrant && waiting.length === 1 ? <button type="button" className="md-btn sm primary" onClick={() => onGrant(waiting[0])}>Assign role</button> : <button type="button" className="md-btn sm" onClick={() => setRole("none")}>Show them</button>}
-        </div>
-      ) : null}
-      <Sheet
-        title="Users" file="users" unit={["user", "users"]} rows={shown} empty="No users match." rowClass={(row) => (row.active ? "" : "off")}
-        tools={<select className="md-select" aria-label="Role" value={role} onChange={(event) => setRole(event.target.value)}><option value="all">All roles</option><option value="none">No role yet</option>{names.map((name) => <option key={name}>{name}</option>)}</select>}
-        columns={[
-          { head: "Name · CPF", value: (row) => row.name, cell: (row) => <Who name={row.name} sub={`CPF ${row.cpf}`} /> },
-          { head: "Designation / place", value: (row) => [row.designation, row.place].filter(Boolean).join(" · "), cell: (row) => <><span className="name">{row.designation || "—"}</span>{row.place ? <span className="sub">{row.place}</span> : null}</> },
-          { head: "Role", value: (row) => row.assignments.map((item) => `${item.roleName}${item.unit ? ` (${item.unit})` : ""}`).join("; "), cell: (row) => (row.assignments.length ? row.assignments.map((item) => <Tag key={item.id} tone="line">{item.roleName}{item.unit ? ` · ${item.unit}` : ""}</Tag>) : <Tag tone="red">No role yet</Tag>) },
-          { head: "Status", value: (row) => (row.active ? "Active" : "Inactive"), cell: (row) => <Tag tone={row.active ? "green" : "line"}>{row.active ? "Active" : "Inactive"}</Tag> },
-          { head: "", className: "act", cell: (row) => <button type="button" className="md-btn sm" aria-label={`Open ${row.name}`} onClick={() => onOpen(row.id)}>Open</button> },
-        ]}
-      />
     </>
   );
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasPermission, isApprover, isKeeper, isRestrictedRole, validateAssignment } from "../authz.js";
+import { canManagePeople, hasPermission, isApprover, isKeeper, isRestrictedRole, validateAssignment } from "../authz.js";
 
 test("administrators pass every permission check", () => {
   const user = { roles: [{ code: "ADMIN" }], permissions: [] };
@@ -21,6 +21,13 @@ test("the PCC coordinator keeps master data, and other roles do not", () => {
   assert.equal(isKeeper({ roles: [{ code: "SYS_ADMIN" }] }), true);
   assert.equal(isKeeper({ roles: [{ code: "WC_COORDINATOR" }] }), false);
   assert.equal(isKeeper(null), false);
+});
+
+test("the administrator and the PCC coordinator manage people", () => {
+  assert.equal(canManagePeople({ roles: [{ code: "SYS_ADMIN" }] }), true);
+  assert.equal(canManagePeople({ roles: [{ code: "PCC_AWP_CELL" }] }), true);
+  assert.equal(canManagePeople({ roles: [{ code: "WC_COORDINATOR" }] }), false);
+  assert.equal(canManagePeople(null), false);
 });
 
 test("assignment scope must match the selected unit", () => {

@@ -67,6 +67,12 @@ export function isSysAdmin(user) {
   return (user?.roles || []).some((role) => role.code === "SYS_ADMIN" || role.code === "ADMIN");
 }
 
+/** The administrator and the PCC coordinator manage the people of the workflow. */
+export function canManagePeople(user) {
+  if (!user) return false;
+  return isSysAdmin(user) || (user.roles || []).some((role) => role.code === "PCC_AWP_CELL");
+}
+
 export function requireMasterReader() {
   return (req, res, next) => {
     if (isKeeper(req.session?.user) || isApprover(req.session?.user)) return next();

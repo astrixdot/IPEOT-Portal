@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { pool, recordAudit } from "../db.js";
-import { instituteId, isRestrictedRole, isSysAdmin, requireKeeper, requireMasterReader, validateAssignment } from "../authz.js";
+import { canManagePeople, instituteId, isRestrictedRole, isSysAdmin, requireKeeper, requireMasterReader, validateAssignment } from "../authz.js";
 import { cleanCode, cleanName, httpError, idParam, page } from "../http.js";
 import { isoDate } from "../master-registers.js";
 import { saveOne } from "./masters.js";
@@ -365,10 +365,10 @@ async function saveOverrides(client, institute, assignmentId, added, removed, ac
   );
 }
 
-/** Only the administrator adds privileges beyond a role, and system administration is held only as a role. */
+/** System administration is held only as a role. The administrator and the PCC coordinator may add other privileges. */
 function refuseAddedPrivileges(req, added) {
   if (added.includes("SYS_ADMIN")) throw httpError(400, "invalid_permissions");
-  if (added.length && !isSysAdmin(req.session.user)) throw httpError(403, "forbidden");
+  if (added.length && (!canManagePeople(req.session.user) || req.session.impersonator)) throw httpError(403, "forbidden");
 }
 
 async function grantRole(req, client, institute, userId, grant) {
@@ -417,7 +417,7 @@ function grantSummary(grant) {
 }
 
 admin.post("/admin/users", requireKeeper(), async (req, res) => {
-  if (!isSysAdmin(req.session.user) || req.session.impersonator) throw httpError(403, "forbidden");
+  if (!canManagePeople(req.session.user) || req.session.impersonator) throw httpError(403, "forbidden");
   const institute = instituteId(req);
   const cpf = String(req.body?.cpf || "").trim();
   const name = cleanName(req.body?.name);
@@ -478,10 +478,24 @@ admin.post("/admin/users", requireKeeper(), async (req, res) => {
 });
 
 admin.patch("/admin/users/:id", requireKeeper(), async (req, res) => {
-  if (!isSysAdmin(req.session.user) || req.session.impersonator) throw httpError(403, "forbidden");
+  if (!canManagePeople(req.session.user) || req.session.impersonator) throw httpError(403, "forbidden");
   const institute = instituteId(req);
   const userId = idParam(req.params.id);
   if (req.body?.active === false && Number(userId) === Number(req.session.user.id)) throw httpError(400, "cannot_deactivate_self");
+  if (!isSysAdmin(req.session.user)) {
+    const keys = Object.keys(req.body || {});
+    if (keys.some((key) => key !== "active") || typeof req.body?.active !== "boolean") throw httpError(403, "forbidden");
+    const held = await pool.query(
+      `SELECT 1
+       FROM core.user_role_assignment a
+       JOIN core.role r ON r.role_id = a.role_id
+       WHERE a.user_id = $1 AND a.institute_id = $2 AND a.is_active AND a.revoked_at IS NULL
+         AND r.role_code IN ('SYS_ADMIN', 'ADMIN')
+       LIMIT 1`,
+      [userId, institute],
+    );
+    if (held.rows[0]) throw httpError(403, "forbidden");
+  }
   const { rows } = await pool.query(
     `UPDATE core.user_account u
      SET full_name = COALESCE($3, full_name),

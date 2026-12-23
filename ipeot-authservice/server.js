@@ -262,7 +262,8 @@ async function portalDirectory(q) {
 }
 
 async function directoryResults(req, res, next, q, password) {
-  if (!req.session?.user?.id || req.session.impersonator || !isSysAdmin(req.session.user)) {
+  const peopleManager = isSysAdmin(req.session.user) || (req.session.user?.roles || []).some((role) => role.code === "PCC_AWP_CELL");
+  if (!req.session?.user?.id || req.session.impersonator || !peopleManager) {
     return res.status(403).json({ error: "forbidden" });
   }
   if (q.length < 3 || q.length > 64) return res.status(400).json({ error: "search_too_short" });
