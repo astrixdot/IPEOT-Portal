@@ -23,6 +23,11 @@ async function withDepartmentCodes(principal) {
 
 export async function sessionPrincipal(userId) {
   try {
+    await pool.query("SELECT core.apply_due_handovers()");
+  } catch {
+    /* migration 050 is not applied yet */
+  }
+  try {
     const { rows } = await pool.query("SELECT core.session_principal($1::bigint) AS principal", [userId]);
     if (rows[0]?.principal) return withDepartmentCodes(rows[0].principal);
   } catch {

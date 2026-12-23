@@ -24,18 +24,30 @@ type Handover = {
   stage_code: string | null;
 };
 
+type PendingHandover = {
+  handover_id: number;
+  status: string;
+  reason: string | null;
+  effective_from: string | null;
+  outgoing_name: string;
+  incoming_name: string | null;
+  work_centre_name: string;
+  action: "ACCEPT" | "L1" | null;
+};
+
 type HandoverData = {
   current: { valid_from: string; full_name: string; cpf_no: string; designation: string | null } | null;
   history: { full_name: string; cpf_no: string; valid_from: string; valid_to: string | null; is_current: boolean }[];
-  inventory: { submitted: number; drafts: number; open_projects: number; open_actions: number; users_administered: number; awaiting_feedback: number };
+  inventory: { submitted: number; drafts: number; open_projects: number; open_actions: number; users_administered: number; awaiting_feedback: number } | null;
   handovers: Handover[];
+  pending?: PendingHandover[];
 };
 
 type Directory = { cpf_no: string; full_name: string; designation: string | null; org_unit_name: string | null; work_centre_name: string | null };
 
 const STEPS = [
   { t: "Initiate handover", s: "Outgoing coordinator" },
-  { t: "Incoming accepts", s: "Notified by email + portal" },
+  { t: "Incoming accepts", s: "Notified in the portal" },
   { t: "L-1 approves", s: "Asset Manager / unit head" },
   { t: "IPEOT PCC updated", s: "Coordinator master changed" },
   { t: "Charge transferred", s: "On the effective date" },
@@ -121,11 +133,43 @@ export function WcHandover() {
   if (!d) return <Loading />;
   const inv = d.inventory;
   const locked = Boolean(inFlight);
+  const pending = d.pending || [];
+
+  async function decidePending(item: PendingHandover, decision: string) {
+    const remarks = decision === "REJECT" ? window.prompt("Reason", "") : "";
+    if (decision === "REJECT" && !remarks) return;
+    try {
+      const path = item.action === "L1" ? `${WC_API}/handover/${item.handover_id}/l1` : `${WC_API}/handover/${item.handover_id}/accept`;
+      await api(path, { method: "POST", body: JSON.stringify({ decision: item.action === "L1" ? (decision === "REJECT" ? "REJECT" : "APPROVE") : decision, remarks }) });
+      toast.push(decision === "REJECT" ? "Handover rejected" : "Handover updated", undefined, "success");
+      qc.invalidateQueries({ queryKey: ["wc-handover"] });
+    } catch (err) {
+      toast.push("Could not update the handover", errorText(err), "critical");
+    }
+  }
 
   return (
     <>
       <PageHead crumbs={[{ label: "Dashboard", to: "/wc" }, { label: "Handover of Charge" }]} title="Handover of Coordinator Charge" sub="Use on transfer, superannuation or a change of coordinator" />
-
+      {pending.length ? (
+        <Card title="Waiting for you">
+          <ul className="flex flex-col gap-3">
+            {pending.map((item) => (
+              <li key={item.handover_id} className="rounded-[14px] border border-wc-line bg-wc-panel p-4">
+                <p className="text-[13.5px] font-semibold text-wc-ink">{item.work_centre_name}: {item.outgoing_name} → {item.incoming_name}</p>
+                <p className="mt-1 text-[12.5px] text-wc-ink2">{item.reason} · effective {fmtDate(item.effective_from)}</p>
+                <div className="mt-3 flex justify-end gap-2">
+                  <Btn variant="danger" onClick={() => decidePending(item, "REJECT")}>Reject</Btn>
+                  <Btn variant="primary" onClick={() => decidePending(item, item.action === "L1" ? "APPROVE" : "ACCEPT")}>{item.action === "L1" ? "Approve" : "Accept"}</Btn>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+      {!inv ? <Banner>No handover is waiting for you.</Banner> : null}
+      {inv ? (
+      <>
       <Card bodyClass="p-5">
         <ol className="grid gap-3 md:grid-cols-5">
           {STEPS.map((s, i) => {
@@ -178,7 +222,7 @@ export function WcHandover() {
                     onKeyDown={(e) => e.key === "Enter" && fetchSap()}
                   />
                   <Btn onClick={fetchSap} className="shrink-0" disabled={!cpf}>
-                    <Search className="size-4 text-wc-gold" /> Fetch from SAP
+                    <Search className="size-4 text-wc-gold" /> Look up CPF
                   </Btn>
                 </div>
               </Field>
@@ -277,7 +321,8 @@ export function WcHandover() {
             </a>
           </Card>
           <Card title={`Coordinator history · ${ctx.data?.workCentre?.work_centre_name || ""}`} bodyClass="p-0">
-            <table className="w-full text-left text-[13px]">
+            <div className="md-sheet overflow-x-auto">
+            <table>
               <thead>
                 <tr className="border-b border-wc-line-soft bg-wc-panel text-[11.5px] tracking-wide text-wc-ink3 uppercase">
                   <th className="px-5 py-2.5 font-semibold">Coordinator</th>
@@ -298,9 +343,12 @@ export function WcHandover() {
                 ))}
               </tbody>
             </table>
+            </div>
           </Card>
         </div>
       </div>
+      </>
+      ) : null}
     </>
   );
 }

@@ -283,7 +283,8 @@ async function settle(req, meeting, item, approvedOn) {
     );
     await pool.query(`INSERT INTO wf.workflow_event_log (institute_id, instance_id, from_stage_id, to_stage_id, action_code, performed_by, remarks) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [institute, p.workflow_instance_id, p.current_stage_id, stage?.stage_id ?? null, `TAC_${status}`, user.id, item.remarks || `${meeting.no}`]);
   }
-  await notify(institute, [p.wc_coordinator_user_id, p.submitted_by], {
+  const coordinators = p.work_centre_id ? await holders(institute, "WC_COORDINATOR", { workCentreId: p.work_centre_id }) : [];
+  await notify(institute, [...coordinators, p.wc_coordinator_user_id, p.submitted_by], {
     event: status === "RETURNED" ? "RETURNED" : `TAC_${status}`, entityType: "PROPOSAL", entityId: p.proposal_id, from: fromLabel(user), type: status === "RETURNED" ? "Review" : "Update",
     subject: `${p.proposal_no}: ${status === "APPROVED" ? "approved" : status === "REJECTED" ? "not approved" : "returned"}`,
     body: `${item.title}${item.remarks ? `. ${item.remarks}` : ""}`,

@@ -33,8 +33,6 @@ import { InstituteSwitch } from "./InstituteSwitch";
 
 type NavItem = { to: string; label: string; icon: typeof Bell; end?: boolean; perm: string[]; badge?: () => string | number | null; divider?: boolean };
 
-const TYPE_LABEL: Record<string, string> = { ASSET: "Asset", PLANT: "Plant", SERVICE: "Services", SERVICES: "Services", INSTITUTE: "Institute" };
-
 function dntScope(assignments: { role_code: string; department_name: string | null; work_centre_name: string | null }[], roles: { code: string }[]) {
   const codes = new Set(assignments.map((item) => item.role_code).concat(roles.map((role) => role.code)));
   const named = (code: string) => assignments.find((item) => item.role_code === code);
@@ -130,12 +128,10 @@ export function WcShell() {
   const wc = ctx.data?.workCentre;
   const badges = ctx.data?.badges;
   const cycle = ctx.data?.cycle;
-  const wcType = TYPE_LABEL[wc?.work_centre_type || ""] || "Work centre";
   const roleLabel = ctx.data?.isCoordinator ? "Coordinator" : "Officer";
 
   const nav: NavItem[] = [
     { to: "/wc", label: "Dashboard", icon: LayoutDashboard, end: true, perm: ["DASHBOARD_WC"], badge: () => (badges?.new_unscheduled ? `${badges.new_unscheduled} new` : null) },
-    { to: "/wc/projects", label: "Project status", icon: ClipboardList, perm: ["DASHBOARD_WC"] },
     {
       to: "/wc/awp",
       label: "AWP Submission",
@@ -147,7 +143,7 @@ export function WcShell() {
     { to: "/wc/workspace", label: "Workspace", icon: Briefcase, perm: ["NOTIF_READ"], badge: () => badges?.unread || null },
     { to: "/wc/history", label: "IPEOT Project History", icon: History, perm: ["HISTORY_READ", "PROPOSAL_READ"], divider: true },
     { to: "/wc/access", label: "User Access", icon: KeyRound, perm: ["WC_USER_AUTHORIZE", "WC_VIEWER_GRANT"], badge: () => badges?.pending_access || null },
-    { to: "/wc/handover", label: "Handover of Charge", icon: ArrowLeftRight, perm: ["HANDOVER_INITIATE"] },
+    { to: "/wc/handover", label: "Handover of Charge", icon: ArrowLeftRight, perm: ["HANDOVER_INITIATE", "HANDOVER_APPROVE", "PROPOSAL_READ"] },
   ].filter((item) => item.perm.some((p) => perms.has(p)));
 
   function toggleNav() {
@@ -272,7 +268,7 @@ export function WcShell() {
         <button type="button" onClick={() => setHelpOpen(true)} className={cx("inline-flex items-center gap-2 text-left font-medium text-wc-gold hover:underline", rail && "justify-center")} title="Help & user manual">
           <BookOpen className="size-3.5" /> {rail ? <span className="sr-only">Help & user manual</span> : "Help & user manual"}
         </button>
-        {rail ? null : <span className="inline-flex items-center gap-2 text-wc-ink3"><ShieldCheck className="size-3.5" /> Signed in via ONGC SSO · 2FA</span>}
+        {rail ? null : <span className="inline-flex items-center gap-2 text-wc-ink3"><ShieldCheck className="size-3.5" /> Signed in with CPF</span>}
       </div>
       <div className="min-h-[24px] flex-1" />
       <button type="button" onClick={toggleNav} className={cx("mx-1 mb-2 hidden items-center gap-2 rounded-[12px] px-3 py-2 text-[12.5px] font-semibold text-wc-ink2 hover:bg-white/70 lg:inline-flex", rail && "justify-center px-0")} aria-label={rail ? "Expand navigation" : "Collapse navigation"}>
@@ -283,15 +279,6 @@ export function WcShell() {
 
   const sidebar = (rail: boolean) => (
     <nav aria-label="Work centre navigation" className={cx("relative flex h-full flex-col overflow-x-hidden overflow-y-auto pt-4 pb-0 scroll-thin", rail ? "px-2" : "px-3")}>
-      <p className={cx("mx-1 mb-3 text-[11px] leading-snug text-wc-ink2", rail && "sr-only")}>
-        <b className="tracking-[0.12em] text-wc-ink">PRAGATI</b> · IPEOT · ONGC, Panvel
-        <span className="block text-wc-ink3">Project Approval, Governance, Allocation, Tracking & Implementation</span>
-      </p>
-      <div className={cx("mx-1 mb-4 rounded-[14px] border border-[var(--wc-card-line)] bg-[var(--wc-card-bg)] px-3.5 py-3", rail && "hidden")}>
-        <p className="text-[10.5px] font-bold tracking-[0.14em] text-wc-gold uppercase">Work centre</p>
-        <p className="mt-0.5 text-[15px] font-bold text-wc-ink">{wc?.work_centre_name || "—"}</p>
-        <p className="text-[12px] text-wc-ink2">{wcType} coordinator</p>
-      </div>
       <ul className="flex flex-col gap-0.5">
         {nav.map((item) => {
           const badge = item.badge?.();
@@ -310,7 +297,7 @@ export function WcShell() {
                   )
                 }
               >
-                <Icon className="size-[18px] shrink-0 text-[var(--wc-icon)]" strokeWidth={1.8} />
+                <Icon className="size-[18px] shrink-0 text-[#6b5320]" strokeWidth={1.8} />
                 {rail ? <span className="sr-only">{item.label}</span> : <span className="flex-1 whitespace-nowrap">{item.label}</span>}
                 {!rail && badge ? (
                   typeof badge === "number" ? (
@@ -328,20 +315,22 @@ export function WcShell() {
                 ) : null}
                 {rail && badge ? <i className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-wc-gold" /> : null}
               </NavLink>
-              {item.divider ? <hr className={cx("my-2 border-0 border-t border-[var(--wc-rule)]", rail ? "mx-1" : "mx-3")} /> : null}
+              {item.divider ? <hr className={cx("my-2 border-0 border-t border-[#f0d995]", rail ? "mx-1" : "mx-3")} /> : null}
             </li>
           );
         })}
       </ul>
       {!rail && cycle ? (
         <div className={cx("mx-1 mt-5 rounded-[14px] border px-3.5 py-3", cycle.is_open ? "border-[var(--wc-cycle-line)] bg-[var(--wc-cycle-bg)]" : "border-wc-line bg-white")}>
-          <p className="text-[12px] font-semibold text-wc-ink">
-            AWP {cycle.fy_label} {cycle.is_open ? "closes" : "window closed"}
-          </p>
+          <p className="text-[12px] font-semibold text-wc-ink">{cycle.title || `AWP ${cycle.fy_label}`}</p>
           <p className="text-[12px] text-wc-ink2">
-            {closeLabel}
-            {cycle.is_open ? ` · ${cycle.days_left} day${cycle.days_left === 1 ? "" : "s"}` : cycle.status === "CLOSED" ? " · closed by IPEOT PCC" : ""}
+            {cycle.is_open ? (closeLabel ? `Closes ${closeLabel} · ${cycle.days_left} day${cycle.days_left === 1 ? "" : "s"} left` : "Open, no closing date set") : closeLabel ? `Closed ${closeLabel}` : "Window closed"}
           </p>
+        </div>
+      ) : !rail ? (
+        <div className="mx-1 mt-5 rounded-[14px] border border-wc-line bg-white px-3.5 py-3">
+          <p className="text-[12px] font-semibold text-wc-ink">No open AWP cycle</p>
+          <p className="text-[12px] text-wc-ink2">Unscheduled requests can still be raised</p>
         </div>
       ) : null}
       <div className={cx("mx-1 mt-3 flex flex-col gap-1.5 text-[12px]", rail && "items-center")}>
@@ -350,7 +339,7 @@ export function WcShell() {
         </button>
         {rail ? null : (
           <span className="inline-flex items-center gap-2 text-wc-ink3">
-            <ShieldCheck className="size-3.5" /> Signed in via ONGC SSO · 2FA
+            <ShieldCheck className="size-3.5" /> Signed in with CPF
           </span>
         )}
       </div>
@@ -363,7 +352,7 @@ export function WcShell() {
   );
 
   return (
-    <div className={cx("wc-theme flex min-h-screen flex-col", isDnt && "theme-dnt")}>
+    <div className={cx("wc-theme flex min-h-screen flex-col", isDnt ? "theme-dnt" : "wc-aligned")}>
       <ImpersonationBar />
       <header className="no-print sticky top-0 z-30 flex items-center gap-3 border-b border-[var(--wc-line)] px-4 py-2.5 shadow-[0_2px_12px_rgb(20_35_50/0.04)] lg:gap-5 lg:px-6" style={{ background: "var(--wc-header)" }}>
         <button type="button" className="grid size-9 place-items-center rounded-lg text-wc-ink lg:hidden" onClick={() => setNavOpen(true)} aria-label="Open navigation">
@@ -373,15 +362,15 @@ export function WcShell() {
           <img src="/brand/ongc-emblem.svg" alt="ONGC" className="h-11 w-11 object-contain" />
           <span className="hidden h-9 w-px bg-[var(--wc-rule)] sm:block" />
           <img src="/brand/ongc-wordmark.jpg" alt="ONGC — Energy: Now and Next" className="hidden h-9 w-auto object-contain sm:block" />
-          <span className="hidden h-9 w-px bg-[var(--wc-rule)] sm:block" />
+          <span className={cx("hidden h-9 w-px bg-[var(--wc-rule)]", isDnt ? "sm:block" : "md:block")} />
           <div className="leading-tight">
             <p className="text-[19px] font-bold tracking-[0.12em] text-wc-ink">PRAGATI</p>
-            <p className="text-[11.5px] font-medium text-wc-ink2">{isDnt ? branding.data?.branding.subtitle || "D&T - ONGC" : "IPEOT - ONGC"}</p>
+            <p className="text-[11.5px] font-medium text-wc-ink2">{isDnt ? branding.data?.branding.subtitle || "D&T - ONGC" : "Work Centre"}</p>
           </div>
           <InstituteSwitch hideSingle={isDnt} />
         </div>
         <form onSubmit={search} className="mx-auto hidden max-w-[460px] min-w-[200px] flex-1 md:block">
-          <label className="flex h-10 items-center gap-2.5 rounded-full border border-[var(--wc-field-line)] bg-white/95 px-4 shadow-[0_2px_10px_-6px_rgb(0_0_0/0.25)]">
+          <label className={cx("flex h-10 items-center gap-2.5 rounded-full border bg-white/95 px-4", isDnt ? "border-[var(--wc-field-line)] shadow-[0_2px_10px_-6px_rgb(0_0_0/0.25)]" : "border-[#f3e2b0] shadow-[0_2px_10px_-6px_rgb(150_100_20/0.5)]")}>
             <Search className="size-4 text-wc-ink2" />
             <input
               value={q}
@@ -466,7 +455,7 @@ export function WcShell() {
         {navOpen ? (
           <div className="fixed inset-0 z-50 lg:hidden">
             <button type="button" className="absolute inset-0 bg-[#3a2a05]/30" onClick={() => setNavOpen(false)} aria-label="Close navigation" />
-            <aside className="slide-in absolute inset-y-0 left-0 w-[272px] overflow-y-auto" style={{ background: "var(--wc-side)" }}>
+            <aside className="slide-in absolute inset-y-0 left-0 w-[272px] overflow-y-auto" style={{ background: isDnt ? "var(--wc-side)" : "linear-gradient(180deg,#fff3cc,#fff8e4)" }}>
               <button type="button" className="absolute top-3 right-3 z-10 grid size-8 place-items-center rounded-lg text-wc-ink" onClick={() => setNavOpen(false)} aria-label="Close">
                 <X className="size-5" />
               </button>
@@ -474,10 +463,10 @@ export function WcShell() {
             </aside>
           </div>
         ) : null}
-        <main className="min-w-0 flex-1 rounded-none border-wc-line bg-wc-panel/95 px-4 py-6 shadow-[0_10px_40px_-20px_rgb(150_100_20/0.45)] sm:px-6 lg:mt-1 lg:rounded-[20px] lg:border lg:px-8">
-          <div className="mx-auto flex max-w-[1280px] flex-col gap-5">
+        <main className={cx("min-w-0 flex-1 rounded-none border-wc-line bg-wc-panel/95 py-6 shadow-[0_10px_40px_-20px_rgb(150_100_20/0.45)] lg:mt-1 lg:rounded-[20px] lg:border", isDnt ? "px-4 sm:px-6 lg:px-8" : "px-4 sm:px-5 lg:px-5")}>
+          <div className={cx("flex flex-col gap-5", isDnt ? "mx-auto max-w-[1280px]" : "w-full")}>
             {isDnt ? <p className="dnt-crumb">PRAGATI<span>›</span>Digital & Technology<span>›</span><b>{dntCrumb(location.pathname, user?.permissions || [])}</b></p> : null}
-            <Outlet />
+            {isDnt ? <Outlet /> : <div className="md-app flex flex-col gap-5"><Outlet /></div>}
           </div>
         </main>
       </div>
@@ -496,7 +485,7 @@ const MANUAL: { title: string; steps: string[] }[] = [
   {
     title: "Submit the AWP (scheduled projects)",
     steps: [
-      "Open AWP Submission while the window is open. Fill the cover details once.",
+      "Open AWP Submission while the window is open.",
       "Add each project on screen, or download the sample PPTX, fill it and upload it — slides are read automatically.",
       "Use “Validate & add to submission” for every project. Drafts are autosaved.",
       "Tick the endorsement and submit. IPEOT PCC is notified and each project gets a number.",
@@ -508,7 +497,7 @@ const MANUAL: { title: string; steps: string[] }[] = [
   },
   {
     title: "Respond to IPEOT",
-    steps: ["Workspace lists data, sample and clarification requests with due dates.", "Reply, attach data, request more time or assign an officer of your work centre."],
+    steps: ["Workspace lists each proposal once, with its messages, and the Projects tab shows every proposal and its current stage.", "Reply, attach data, request more time or assign an officer of your work centre."],
   },
   {
     title: "Manage access and charge",

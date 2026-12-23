@@ -20,7 +20,6 @@ import { NewProposalPage } from "./pages/NewProposalPage";
 import { ProposalDetailPage } from "./pages/ProposalDetailPage";
 import { LimsDashboard } from "./pages/LimsDashboard";
 import { WcDashboard } from "./pages/wc/WcDashboard";
-import { WcProjectStatus } from "./pages/wc/WcProjectStatus";
 import { WcAwpSubmission } from "./pages/wc/WcAwpSubmission";
 import { WcUnscheduled } from "./pages/wc/WcUnscheduled";
 import { WcNotifications } from "./pages/wc/WcNotifications";
@@ -82,7 +81,7 @@ const router = createBrowserRouter([
         element: <WcShell />,
         children: [
           { path: "wc", element: <WcDashboard /> },
-          { path: "wc/projects", element: <WcProjectStatus /> },
+          { path: "wc/projects", element: <Navigate to="/wc/workspace?view=projects" replace /> },
           { path: "wc/awp", element: <WcAwpSubmission /> },
           { path: "wc/unscheduled", element: <WcUnscheduled /> },
           { path: "wc/workspace", element: <WcNotifications /> },

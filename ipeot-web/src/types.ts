@@ -8,6 +8,8 @@ export type RoleGrant = {
   workCentreId: number | null;
   delegated: boolean;
   delegatedFrom: number | null;
+  installationIds?: number[];
+  permissionCodes?: string[];
 };
 
 export type SessionUser = {

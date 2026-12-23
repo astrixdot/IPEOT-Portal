@@ -13,6 +13,7 @@ export function HomeRedirect() {
   if (isPccCoordinator(user)) return <Navigate to="/pcc" replace />;
   if (isMasterApprover(user)) return <Navigate to="/pcc/masters?screen=approvals" replace />;
   if (isWcCoordinator(user)) return <Navigate to="/wc" replace />;
+  if (user.roles.some((role) => role.code === "WC_L1")) return <Navigate to="/wc/handover" replace />;
   if (can(user, "dashboards.read")) return <Navigate to="/dashboard" replace />;
   if (can(user, "lims.read")) return <Navigate to="/lims" replace />;
   if (can(user, "workflow.act")) return <Navigate to="/inbox" replace />;

@@ -5,7 +5,7 @@ import { CheckCircle2, Download, FileDown, Plus, Trash2, UploadCloud } from "luc
 import { ApiError, api, errorText, uploadFile } from "../../api";
 import { useToast } from "../../lib/toast";
 import { cx } from "../../lib/format";
-import { Banner, Btn, Card, Field, Loading, PageHead, Pill, SectionLabel, Tabs, WC_API, btnClass, fmtDate, fmtTime, useWcContext, wcInput, type WcCycle } from "./wcui";
+import { Banner, Btn, Card, Loading, PageHead, Pill, SectionLabel, Tabs, WC_API, btnClass, fmtDate, fmtTime, useWcContext, wcInput, type WcCycle } from "./wcui";
 import type { WcProposalRow } from "./WcDashboard";
 import { ProposalForm, coordinatorFrom, SimilarProjects, SlidePreview, draftFromServer, emptyDraft, toPayload, typeHint, useMasters, type DraftBody } from "./ProposalForm";
 
@@ -163,15 +163,6 @@ export function WcAwpSubmission() {
     }
   }
 
-  async function setCover(workCentreType: string) {
-    try {
-      await api(`${WC_API}/submission/cover`, { method: "PUT", body: JSON.stringify({ workCentreType }) });
-      refresh();
-    } catch (err) {
-      toast.push("Could not update cover", errorText(err), "critical");
-    }
-  }
-
   async function submitAll() {
     if (dirty && typeof selected === "number") await save(false, true);
     setBusy(true);
@@ -236,7 +227,6 @@ export function WcAwpSubmission() {
 
   if (!d) return <Loading label={sub.isError ? errorText(sub.error) : "Loading submission…"} />;
 
-  const cover = d.submission?.cover_details || {};
   const closedEarly = cycle && cycle.status === "CLOSED" && new Date(cycle.submission_close_at).getTime() > Date.now();
   const statusPill = (p: (typeof projects)[number]) => {
     if (selected === p.proposal_id && dirty) return <Pill tone="gold">Editing</Pill>;
@@ -276,27 +266,6 @@ export function WcAwpSubmission() {
           .
         </Banner>
       ) : null}
-
-      <Card title="Cover details · Coordinators' Meet 2027-28" right={<span>As per slide 1 of the AWP template</span>}>
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <Field label="Proposed by — name of the work centre">
-            <input className={wcInput} value={cover.proposedBy || d.workCentre?.work_centre_name || ""} readOnly disabled />
-          </Field>
-          <Field label="Work centre type">
-            <select className={wcInput} value={cover.workCentreType || "Asset"} onChange={(e) => setCover(e.target.value)} disabled={!open}>
-              <option>Asset</option>
-              <option>Plant</option>
-              <option>Services</option>
-            </select>
-          </Field>
-          <Field label="Coordinator">
-            <input className={wcInput} value={d.coordinator} readOnly disabled />
-          </Field>
-          <Field label="Total no. of projects proposed" hint="counted automatically">
-            <input className={cx(wcInput, "font-semibold")} value={projects.length} readOnly disabled />
-          </Field>
-        </div>
-      </Card>
 
       <Tabs
         value={mode}
@@ -392,7 +361,10 @@ export function WcAwpSubmission() {
                   </Banner>
                 ) : null}
                 {currentReturned ? (
-                  <Banner tone="yellow">IPEOT returned this project for changes. Revise it, choose “Validate & add to submission”, then submit again — the same project number is kept.</Banner>
+                  <Banner tone="yellow">
+                    IPEOT returned this project for changes. Revise it, choose “Validate & add to submission”, then submit again — the same project number is kept.
+                    {current?.return_remarks ? <span className="mt-1 block font-semibold">PCC comment: {current.return_remarks}</span> : null}
+                  </Banner>
                 ) : null}
                 {missing.length ? <Banner tone="red">Complete the mandatory fields: {missing.join(", ")}</Banner> : null}
                 <ProposalForm mode="awp" masters={masters.data} value={form} onChange={change} disabled={!canEdit} missing={missing} />
@@ -469,8 +441,8 @@ export function WcAwpSubmission() {
             bodyClass="p-0"
           >
             <p className="px-5 pt-4 text-[13px] text-wc-ink2">The portal reads each slide into the standard form. Choose the IPEOT department and type of study for each project — the template does not carry these.</p>
-            <div className="overflow-x-auto p-5">
-              <table className="w-full min-w-[860px] text-left text-[13px]">
+            <div className="md-sheet overflow-x-auto">
+              <table>
                 <thead>
                   <tr className="border-b border-wc-line-soft text-[11.5px] tracking-wide text-wc-ink3 uppercase">
                     <th className="py-2 pr-3 font-semibold">Slide</th>

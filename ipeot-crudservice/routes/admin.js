@@ -197,7 +197,15 @@ admin.patch("/admin/project-types/:id", requireKeeper(), (req, res) => saveOne(r
 admin.get("/admin/roles", requireMasterReader(), async (req, res) => {
   const institute = instituteId(req);
   const { rows } = await pool.query(
-    `SELECT r.role_id AS id, r.role_code AS code, r.role_name AS name, r.description, r.role_scope AS scope
+    `SELECT r.role_id AS id, r.role_code AS code, r.role_name AS name, r.description, r.role_scope AS scope,
+            COALESCE((
+              SELECT jsonb_agg(p.permission_code ORDER BY p.permission_code)
+              FROM core.role_permission rp JOIN core.permission p ON p.permission_id = rp.permission_id
+              WHERE rp.role_id = r.role_id
+            ), '[]'::jsonb) AS permissions,
+            (SELECT count(DISTINCT a.user_id)::int FROM core.user_role_assignment a
+             WHERE a.role_id = r.role_id AND a.institute_id = $1 AND a.is_active AND a.revoked_at IS NULL
+               AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)) AS holders
      FROM core.role r
      WHERE r.is_active
        AND (r.institute_id IS NULL OR r.institute_id = $1)
@@ -212,12 +220,30 @@ admin.get("/admin/roles", requireMasterReader(), async (req, res) => {
   res.json({ data: rows.map((row) => ({ ...row, grantable: admin || !isRestrictedRole(row.code) })) });
 });
 
+/** The privileges this workflow's roles use: what an administrator can add to or take from one assignment. */
+admin.get("/admin/permissions", requireMasterReader(), async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT p.permission_code AS code, p.description, p.module_code AS module, m.module_name AS "moduleName"
+     FROM core.permission p
+     LEFT JOIN core.module m ON m.module_code = p.module_code
+     WHERE EXISTS (
+       SELECT 1 FROM core.role_permission rp JOIN core.role r ON r.role_id = rp.role_id
+       WHERE rp.permission_id = p.permission_id AND r.is_active AND (r.institute_id IS NULL OR r.institute_id = $1)
+     )
+     ORDER BY p.module_code NULLS LAST, p.permission_code`,
+    [instituteId(req)],
+  );
+  res.json({ data: rows });
+});
+
 admin.get("/admin/users", requireMasterReader(), async (req, res) => {
   const institute = instituteId(req);
   const { rows } = await pool.query(
     `SELECT u.user_id AS id, u.cpf_no AS cpf, u.full_name AS name, u.email, u.designation, u.is_active AS active,
             NULL::bigint AS "departmentId", u.org_unit_name AS "departmentName",
             COALESCE(w.work_centre_name, u.org_unit_name) AS place,
+            u.mobile_no AS mobile, u.grade_level AS grade, u.work_centre_id AS "workCentreId",
+            u.last_login_at AS "lastLoginAt", u.created_at AS "createdAt", u.password_hash IS NOT NULL AS "localPassword",
             COALESCE((
               SELECT jsonb_agg(jsonb_build_object(
                 'id', a.assignment_id,
@@ -231,13 +257,29 @@ admin.get("/admin/users", requireMasterReader(), async (req, res) => {
                 'departmentId', a.department_id,
                 'workCentreId', a.work_centre_id,
                 'unit', COALESCE(d.department_code, wc.work_centre_name),
+                'unitName', COALESCE(d.department_name, wc.work_centre_name),
+                'from', to_char(a.valid_from, 'YYYY-MM-DD'),
                 'till', to_char(a.valid_to, 'YYYY-MM-DD'),
-                'delegated', a.is_delegation
+                'delegated', a.is_delegation,
+                'scopeLabel', a.scope_label,
+                'installationIds', COALESCE(a.scope_installation_ids, '{}'::bigint[]),
+                'grantedAt', a.created_at,
+                'grantedBy', g.full_name,
+                'status', CASE WHEN a.valid_from > CURRENT_DATE THEN 'SCHEDULED'
+                               WHEN a.valid_to IS NOT NULL AND a.valid_to <= CURRENT_DATE + 30 THEN 'EXPIRING'
+                               ELSE 'ACTIVE' END,
+                'added', COALESCE((SELECT jsonb_agg(p.permission_code ORDER BY p.permission_code)
+                                   FROM core.assignment_permission_override o JOIN core.permission p ON p.permission_id = o.permission_id
+                                   WHERE o.assignment_id = a.assignment_id AND o.is_granted), '[]'::jsonb),
+                'removed', COALESCE((SELECT jsonb_agg(p.permission_code ORDER BY p.permission_code)
+                                     FROM core.assignment_permission_override o JOIN core.permission p ON p.permission_id = o.permission_id
+                                     WHERE o.assignment_id = a.assignment_id AND NOT o.is_granted), '[]'::jsonb)
               ) ORDER BY r.role_code)
               FROM core.user_role_assignment a
               JOIN core.role r ON r.role_id = a.role_id
               LEFT JOIN master.department d ON d.department_id = a.department_id AND d.institute_id = a.institute_id
               LEFT JOIN master.work_centre wc ON wc.work_centre_id = a.work_centre_id
+              LEFT JOIN core.user_account g ON g.user_id = a.granted_by_user_id
               WHERE a.user_id = u.user_id AND a.institute_id = $1 AND a.is_active AND a.revoked_at IS NULL
                 AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)
             ), '[]'::jsonb) AS assignments
@@ -250,23 +292,92 @@ admin.get("/admin/users", requireMasterReader(), async (req, res) => {
   res.json({ data: rows });
 });
 
-admin.post("/admin/users/:id/assignments", requireKeeper(), async (req, res) => {
-  const institute = instituteId(req);
-  const userId = idParam(req.params.id);
-  const roleCode = cleanCode(req.body?.roleCode);
-  const scope = String(req.body?.scope || "");
-  const departmentId = optionalId(req.body?.departmentId);
-  const workCentreId = optionalId(req.body?.workCentreId);
+function codeList(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw httpError(400, "invalid_permissions");
+  return [...new Set(value.map((code) => cleanCode(code)).filter(Boolean))];
+}
+
+function idList(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw httpError(400, "invalid_reference");
+  return [...new Set(value.map((id) => idParam(id)))];
+}
+
+/** Reads one grant from a request body. Scope follows the place: department, work centre, or the whole workflow. */
+function readGrant(body) {
+  const roleCode = cleanCode(body?.roleCode);
+  if (!roleCode) throw httpError(400, "role_required");
+  const departmentId = optionalId(body?.departmentId);
+  const workCentreId = optionalId(body?.workCentreId);
+  const scope = String(body?.scope || (departmentId ? "department" : workCentreId ? "work_centre" : "global"));
   const problem = validateAssignment({ scope, departmentId, workCentreId });
   if (problem) throw httpError(400, problem);
-  if (!isSysAdmin(req.session.user)) {
-    const dept = departmentId ? (await pool.query("SELECT department_code AS code FROM master.department WHERE department_id = $1", [departmentId])).rows[0]?.code : null;
-    if (isRestrictedRole(roleCode, dept)) throw httpError(403, "approver_role_restricted");
-  }
-  const till = optionalDate(req.body?.validTo);
-  const { rows } = await pool.query(
-    `INSERT INTO core.user_role_assignment (institute_id, user_id, role_id, department_id, work_centre_id, valid_to, granted_by_user_id)
-     SELECT $1, u.user_id, picked.role_id, $4, $5, $6::date, $7
+  const from = body?.validFrom ? isoDate(body.validFrom) : null;
+  if (body?.validFrom && !from) throw httpError(400, "invalid_date");
+  const till = optionalDate(body?.validTo);
+  if (from && till && till < from) throw httpError(400, "invalid_date");
+  const installationIds = idList(body?.installationIds);
+  if (installationIds.length && !workCentreId) throw httpError(400, "work_centre_required");
+  return {
+    roleCode,
+    scope,
+    departmentId,
+    workCentreId,
+    from,
+    till,
+    installationIds,
+    scopeLabel: body?.scopeLabel ? cleanName(body.scopeLabel) : null,
+    added: codeList(body?.added),
+    removed: codeList(body?.removed),
+  };
+}
+
+async function refuseRestrictedRole(req, client, grant) {
+  if (isSysAdmin(req.session.user)) return;
+  const dept = grant.departmentId
+    ? (await client.query("SELECT department_code AS code FROM master.department WHERE department_id = $1", [grant.departmentId])).rows[0]?.code
+    : null;
+  if (isRestrictedRole(grant.roleCode, dept)) throw httpError(403, "approver_role_restricted");
+}
+
+/** Replaces the privileges added to or taken from one assignment. Only a change against the role counts. */
+async function saveOverrides(client, institute, assignmentId, added, removed, actorId) {
+  const unknown = await client.query(
+    `SELECT code FROM unnest($1::text[]) code WHERE NOT EXISTS (SELECT 1 FROM core.permission p WHERE p.permission_code = code)`,
+    [[...added, ...removed]],
+  );
+  if (unknown.rows[0]) throw httpError(400, "invalid_permissions");
+  await client.query("DELETE FROM core.assignment_permission_override WHERE assignment_id = $1 AND institute_id = $2", [assignmentId, institute]);
+  await client.query(
+    `INSERT INTO core.assignment_permission_override (institute_id, assignment_id, permission_id, is_granted, granted_by)
+     SELECT $1, a.assignment_id, p.permission_id, want.granted, $5
+     FROM core.user_role_assignment a
+     CROSS JOIN LATERAL (
+       SELECT code, true AS granted FROM unnest($3::text[]) code
+       UNION ALL
+       SELECT code, false FROM unnest($4::text[]) code
+     ) want
+     JOIN core.permission p ON p.permission_code = want.code
+     WHERE a.assignment_id = $2 AND a.institute_id = $1
+       AND want.granted <> EXISTS (SELECT 1 FROM core.role_permission rp WHERE rp.role_id = a.role_id AND rp.permission_id = p.permission_id)`,
+    [institute, assignmentId, added, removed, actorId],
+  );
+}
+
+/** Only the administrator adds privileges beyond a role, and system administration is held only as a role. */
+function refuseAddedPrivileges(req, added) {
+  if (added.includes("SYS_ADMIN")) throw httpError(400, "invalid_permissions");
+  if (added.length && !isSysAdmin(req.session.user)) throw httpError(403, "forbidden");
+}
+
+async function grantRole(req, client, institute, userId, grant) {
+  await refuseRestrictedRole(req, client, grant);
+  refuseAddedPrivileges(req, grant.added);
+  const { rows } = await client.query(
+    `INSERT INTO core.user_role_assignment (institute_id, user_id, role_id, department_id, work_centre_id, valid_from, valid_to,
+                                            scope_installation_ids, scope_label, granted_by_user_id)
+     SELECT $1, u.user_id, picked.role_id, $4, $5, COALESCE($6::date, CURRENT_DATE), $7::date, $8::bigint[], $9, $10
      FROM core.user_account u
      JOIN core.user_institute_membership m ON m.user_id = u.user_id AND m.institute_id = $1 AND m.status = 'ACTIVE'
      JOIN LATERAL (
@@ -283,38 +394,233 @@ admin.post("/admin/users/:id/assignments", requireKeeper(), async (req, res) => 
        AND ($4::bigint IS NULL OR EXISTS (SELECT 1 FROM master.department d WHERE d.department_id = $4 AND d.institute_id = $1))
        AND ($5::bigint IS NULL OR EXISTS (SELECT 1 FROM master.work_centre w WHERE w.work_centre_id = $5))
        AND NOT EXISTS (
+         SELECT 1 FROM unnest($8::bigint[]) inst
+         WHERE NOT EXISTS (SELECT 1 FROM master.installation i WHERE i.installation_id = inst AND i.work_centre_id = $5)
+       )
+       AND NOT EXISTS (
          SELECT 1 FROM core.user_role_assignment a
          WHERE a.user_id = u.user_id AND a.role_id = picked.role_id AND a.institute_id = $1
            AND a.is_active AND a.revoked_at IS NULL AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)
            AND a.department_id IS NOT DISTINCT FROM $4 AND a.work_centre_id IS NOT DISTINCT FROM $5
        )
      RETURNING assignment_id AS id`,
-    [institute, roleCode, userId, departmentId, workCentreId, till, req.session.user.id],
+    [institute, grant.roleCode, userId, grant.departmentId, grant.workCentreId, grant.from, grant.till, grant.installationIds, grant.scopeLabel, req.session.user.id],
   );
   if (!rows[0]) throw httpError(400, "role_not_granted");
+  await saveOverrides(client, institute, rows[0].id, grant.added, grant.removed, req.session.user.id);
+  return rows[0].id;
+}
+
+function grantSummary(grant) {
+  const { roleCode, scope, departmentId, workCentreId, from, till, installationIds, added, removed } = grant;
+  return { roleCode, scope, departmentId, workCentreId, from, till, installationIds, added, removed };
+}
+
+admin.post("/admin/users", requireKeeper(), async (req, res) => {
+  if (!isSysAdmin(req.session.user) || req.session.impersonator) throw httpError(403, "forbidden");
+  const institute = instituteId(req);
+  const cpf = String(req.body?.cpf || "").trim();
+  const name = cleanName(req.body?.name);
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(cpf)) throw httpError(400, "invalid_cpf");
+  if (!name) throw httpError(400, "invalid_name");
+  const workCentreId = optionalId(req.body?.workCentreId);
+  const password = String(req.body?.password || "");
+  if (password && password.length < 8) throw httpError(400, "password_short");
+  const grants = (Array.isArray(req.body?.grants) ? req.body.grants : []).map(readGrant);
+  const text = (value) => (value == null || String(value).trim() === "" ? null : String(value).trim().slice(0, 200));
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.institute_id', $1, true)", [String(institute)]);
+    const existing = await client.query(
+      `SELECT u.user_id AS id,
+              EXISTS (SELECT 1 FROM core.user_institute_membership m
+                      WHERE m.user_id = u.user_id AND m.institute_id = $2 AND m.status = 'ACTIVE') AS member
+       FROM core.user_account u WHERE u.cpf_no = $1`,
+      [cpf, institute],
+    );
+    if (existing.rows[0]?.member) throw httpError(409, "already_exists");
+    let userId = existing.rows[0]?.id;
+    if (!userId) {
+      const created = await client.query(
+        `INSERT INTO core.user_account (cpf_no, full_name, email, mobile_no, designation, work_centre_id, home_institute_id, org_unit_name, is_active, password_hash, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true, CASE WHEN $9 = '' THEN NULL ELSE crypt($9, gen_salt('bf', 10)) END, $10)
+         RETURNING user_id AS id`,
+        [cpf, name, text(req.body?.email), text(req.body?.mobile), text(req.body?.designation), workCentreId, institute, text(req.body?.orgUnitName), password, req.session.user.id],
+      );
+      userId = created.rows[0].id;
+    }
+    // A person already in another workflow keeps one account and joins this one.
+    await client.query(
+      `INSERT INTO core.user_institute_membership (user_id, institute_id, is_default, status)
+       VALUES ($1,$2,$3,'ACTIVE')
+       ON CONFLICT (user_id, institute_id) DO UPDATE SET status = 'ACTIVE'`,
+      [userId, institute, !existing.rows[0]],
+    );
+    const assignmentIds = [];
+    for (const grant of grants) assignmentIds.push(await grantRole(req, client, institute, userId, grant));
+    await client.query("COMMIT");
+    await recordAudit({
+      entity: "user_account",
+      entityId: userId,
+      action: existing.rows[0] ? "join" : "create",
+      actorId: req.session.user.id,
+      instituteId: institute,
+      payload: { summary: `${existing.rows[0] ? "Bring" : "Add"} CPF ${cpf}${grants.length ? ` as ${grants.map((g) => g.roleCode).join(", ")}` : ""}`, cpf, source: req.body?.source || null, grants: grants.map(grantSummary) },
+    });
+    res.status(201).json({ data: { id: userId, cpf, assignmentIds, joined: Boolean(existing.rows[0]) } });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
+admin.patch("/admin/users/:id", requireKeeper(), async (req, res) => {
+  if (!isSysAdmin(req.session.user) || req.session.impersonator) throw httpError(403, "forbidden");
+  const institute = instituteId(req);
+  const userId = idParam(req.params.id);
+  if (req.body?.active === false && Number(userId) === Number(req.session.user.id)) throw httpError(400, "cannot_deactivate_self");
+  const { rows } = await pool.query(
+    `UPDATE core.user_account u
+     SET full_name = COALESCE($3, full_name),
+         email = COALESCE($4, email),
+         designation = COALESCE($5, designation),
+         mobile_no = COALESCE($10, mobile_no),
+         org_unit_name = COALESCE($11, org_unit_name),
+         work_centre_id = COALESCE($6, work_centre_id),
+         is_active = COALESCE($7, is_active),
+         password_hash = CASE WHEN $8::text IS NULL OR $8 = '' THEN password_hash ELSE crypt($8, gen_salt('bf', 10)) END,
+         updated_at = now(),
+         updated_by = $9
+     FROM core.user_institute_membership m
+     WHERE u.user_id = $1 AND m.user_id = u.user_id AND m.institute_id = $2
+     RETURNING u.user_id AS id, u.cpf_no AS cpf, u.is_active AS active`,
+    [
+      userId,
+      institute,
+      req.body?.name ? cleanName(req.body.name) : null,
+      req.body?.email ?? null,
+      req.body?.designation ?? null,
+      optionalId(req.body?.workCentreId),
+      typeof req.body?.active === "boolean" ? req.body.active : null,
+      req.body?.password ? String(req.body.password) : null,
+      req.session.user.id,
+      req.body?.mobile ?? null,
+      req.body?.orgUnitName ?? null,
+    ],
+  );
+  if (!rows[0]) throw httpError(404, "not_found");
+  await recordAudit({
+    entity: "user_account",
+    entityId: userId,
+    action: req.body?.active === false ? "deactivate" : "update",
+    actorId: req.session.user.id,
+    instituteId: institute,
+    payload: { summary: `Update CPF ${rows[0].cpf}`, active: rows[0].active },
+  });
+  res.json({ data: rows[0] });
+});
+
+admin.post("/admin/users/:id/assignments", requireKeeper(), async (req, res) => {
+  const institute = instituteId(req);
+  const userId = idParam(req.params.id);
+  const grant = readGrant(req.body);
+  const client = await pool.connect();
+  let id;
+  try {
+    await client.query("BEGIN");
+    id = await grantRole(req, client, institute, userId, grant);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
   await recordAudit({
     entity: "user_role_assignment",
-    entityId: rows[0].id,
+    entityId: id,
     action: "assign",
     actorId: req.session.user.id,
     instituteId: institute,
-    payload: { summary: `Grant ${roleCode} to CPF ${await cpfOf(userId)}`, userId, roleCode, scope, departmentId, workCentreId, till },
+    payload: { summary: `Grant ${grant.roleCode} to CPF ${await cpfOf(userId)}`, userId, ...grantSummary(grant) },
   });
-  res.status(201).json({ data: rows[0] });
+  res.status(201).json({ data: { id } });
+});
+
+/** Changes the dates, installation scope and privileges of one grant. The role and place stay: revoke and grant again to move someone. */
+admin.patch("/admin/users/:id/assignments/:assignmentId", requireKeeper(), async (req, res) => {
+  const institute = instituteId(req);
+  const userId = idParam(req.params.id);
+  const assignmentId = idParam(req.params.assignmentId);
+  await refuseRestrictedAssignment(req, institute, assignmentId);
+  const from = req.body?.validFrom ? isoDate(req.body.validFrom) : null;
+  if (req.body?.validFrom && !from) throw httpError(400, "invalid_date");
+  const clearTill = req.body?.validTo === null || req.body?.validTo === "";
+  const till = clearTill ? null : optionalDate(req.body?.validTo);
+  const installationIds = req.body?.installationIds === undefined ? null : idList(req.body.installationIds);
+  const added = codeList(req.body?.added);
+  const removed = codeList(req.body?.removed);
+  if (from && till && till < from) throw httpError(400, "invalid_date");
+  refuseAddedPrivileges(req, added);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `UPDATE core.user_role_assignment a
+       SET valid_from = CASE WHEN $4::date IS NOT NULL AND a.valid_from > CURRENT_DATE THEN $4::date ELSE a.valid_from END,
+           valid_to = CASE WHEN $6 THEN NULL ELSE COALESCE($5::date, a.valid_to) END,
+           scope_installation_ids = COALESCE($7::bigint[], a.scope_installation_ids),
+           scope_label = CASE WHEN $8::boolean THEN $9 ELSE a.scope_label END,
+           updated_at = now(),
+           updated_by = $10
+       WHERE a.assignment_id = $1 AND a.user_id = $2 AND a.institute_id = $3 AND a.is_active AND a.revoked_at IS NULL
+         AND ($7::bigint[] IS NULL OR cardinality($7::bigint[]) = 0 OR (
+           a.work_centre_id IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM unnest($7::bigint[]) inst
+             WHERE NOT EXISTS (SELECT 1 FROM master.installation i WHERE i.installation_id = inst AND i.work_centre_id = a.work_centre_id)
+           )
+         ))
+       RETURNING a.assignment_id AS id`,
+      [assignmentId, userId, institute, from, till, clearTill, installationIds, req.body?.scopeLabel !== undefined, req.body?.scopeLabel ? cleanName(req.body.scopeLabel) : null, req.session.user.id],
+    );
+    if (!rows[0]) throw httpError(400, "assignment_not_changed");
+    if (req.body?.added !== undefined || req.body?.removed !== undefined) {
+      await saveOverrides(client, institute, assignmentId, added, removed, req.session.user.id);
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  await recordAudit({
+    entity: "user_role_assignment",
+    entityId: assignmentId,
+    action: "update",
+    actorId: req.session.user.id,
+    instituteId: institute,
+    payload: { summary: `Change access of CPF ${await cpfOf(userId)}`, userId, from, till: clearTill ? "until revoked" : till, installationIds, added, removed },
+  });
+  res.json({ data: { id: assignmentId } });
 });
 
 admin.delete("/admin/users/:id/assignments/:assignmentId", requireKeeper(), async (req, res) => {
   const institute = instituteId(req);
   const userId = idParam(req.params.id);
   const assignmentId = idParam(req.params.assignmentId);
+  const reason = String(req.body?.reason || req.query?.reason || "").trim().slice(0, 500) || "Removed by administrator";
   await refuseRestrictedAssignment(req, institute, assignmentId);
   const current = await pool.query(
     `UPDATE core.user_role_assignment a
-     SET is_active = false, revoked_at = now(), revoke_reason = 'Removed by administrator', updated_at = now()
+     SET is_active = false, revoked_at = now(), revoked_by = $4, revoke_reason = $5, updated_at = now()
      FROM core.role r
      WHERE a.assignment_id = $1 AND a.user_id = $2 AND a.institute_id = $3 AND a.role_id = r.role_id AND a.is_active
      RETURNING r.role_code`,
-    [assignmentId, userId, institute],
+    [assignmentId, userId, institute, req.session.user.id, reason],
   );
   if (!current.rows[0]) throw httpError(404, "not_found");
   await recordAudit({
@@ -323,7 +629,7 @@ admin.delete("/admin/users/:id/assignments/:assignmentId", requireKeeper(), asyn
     action: "revoke",
     actorId: req.session.user.id,
     instituteId: institute,
-    payload: { summary: `Remove ${current.rows[0].role_code} from CPF ${await cpfOf(userId)}`, userId, roleCode: current.rows[0].role_code },
+    payload: { summary: `Remove ${current.rows[0].role_code} from CPF ${await cpfOf(userId)}`, userId, roleCode: current.rows[0].role_code, reason },
   });
   res.json({ ok: true });
 });

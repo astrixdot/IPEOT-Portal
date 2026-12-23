@@ -1,7 +1,6 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { Link, useNavigate } from "react-router";
+import { useId, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, ChevronRight } from "lucide-react";
 import { api } from "../../api";
 import { cx } from "../../lib/format";
 
@@ -255,38 +254,22 @@ export function Stepper({ steps, current, compact }: { steps: string[]; current:
 }
 
 export function PageHead({ crumbs, title, sub, right }: { crumbs: { label: string; to?: string }[]; title: ReactNode; sub?: ReactNode; right?: ReactNode }) {
-  const ctx = useWcContext();
-  const navigate = useNavigate();
-  const unread = ctx.data?.badges.unread || 0;
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4">
-      <div className="min-w-0">
-        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-[12px] text-wc-ink3">
+    <header className="md-head">
+      <div>
+        <p className="md-crumb">
           {crumbs.map((c, i) => (
-            <span key={c.label + i} className="inline-flex items-center gap-1">
-              {i > 0 ? <ChevronRight className="size-3" /> : null}
-              {c.to ? (
-                <Link to={c.to} className="text-wc-ink3 no-underline hover:text-wc-gold">
-                  {c.label}
-                </Link>
-              ) : (
-                <span className={i === crumbs.length - 1 ? "font-medium text-wc-ink2" : ""}>{c.label}</span>
-              )}
+            <span key={c.label + i}>
+              {i > 0 ? " / " : null}
+              {c.to ? <Link to={c.to}>{c.label}</Link> : c.label}
             </span>
           ))}
-        </nav>
-        <h1 className="mt-1 text-[22px] leading-tight font-bold tracking-[-0.01em] text-wc-ink">{title}</h1>
-        {sub ? <p className="mt-1 text-[13px] text-wc-ink2">{sub}</p> : null}
+        </p>
+        <h1>{title}</h1>
+        {sub ? <p>{sub}</p> : null}
       </div>
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
-        {right}
-        <button type="button" onClick={() => navigate("/wc/workspace")} className={cx(btnClass("outline"), "h-9 px-3")}>
-          <Bell className="size-4 text-wc-gold" />
-          Workspace
-          {unread ? <Count n={unread} /> : null}
-        </button>
-      </div>
-    </div>
+      {right ? <div className="md-tools">{right}</div> : null}
+    </header>
   );
 }
 
@@ -350,20 +333,23 @@ export function IpeotLogo({ className }: { className?: string }) {
 }
 
 export function RigSkyline({ className, opacity = 1 }: { className?: string; opacity?: number }) {
+  const uid = useId().replace(/:/g, "");
+  const fillA = `rig-a-${uid}`;
+  const fillB = `rig-b-${uid}`;
   return (
     <svg viewBox="0 0 320 140" preserveAspectRatio="xMidYMax meet" className={className} aria-hidden="true" style={{ opacity }}>
       <defs>
-        <linearGradient id="rig-a" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={fillA} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#f2b12c" />
           <stop offset="1" stopColor="#f7cf6b" />
         </linearGradient>
-        <linearGradient id="rig-b" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={fillB} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#ffe3a0" stopOpacity="0.9" />
           <stop offset="1" stopColor="#fff1c9" stopOpacity="0.4" />
         </linearGradient>
       </defs>
-      <path d="M0 112c40-10 70 6 110-2s70-18 110-8 70 12 100 4v34H0z" fill="url(#rig-b)" />
-      <g fill="url(#rig-a)">
+      <path d="M0 112c40-10 70 6 110-2s70-18 110-8 70 12 100 4v34H0z" fill={`url(#${fillB})`} />
+      <g fill={`url(#${fillA})`}>
         <path d="M38 118 50 30h4l12 88h-5l-3-22h-12l-3 22zm9-28h10l-2-16h-6zm2-22h6l-2-14h-2z" />
         <rect x="49" y="22" width="6" height="8" />
         <path d="M84 118V84h8v-8h10v8h8v34z" />

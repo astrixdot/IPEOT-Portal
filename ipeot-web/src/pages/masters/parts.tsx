@@ -290,7 +290,7 @@ export function OfficerPicker({ label, value, onChange, required, start }: {
       ) : (
         <div className="md-fetch">
           <input inputMode="numeric" value={cpf} placeholder="CPF number" aria-label={`${label}, CPF number`} onChange={(event) => setCpf(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void fetchOfficer(); } }} />
-          <button type="button" className="md-btn" disabled={busy} onClick={() => void fetchOfficer()}>{busy ? "Fetching…" : "Fetch from SAP"}</button>
+          <button type="button" className="md-btn" disabled={busy} onClick={() => void fetchOfficer()}>{busy ? "Fetching…" : "Look up CPF"}</button>
         </div>
       )}
       {problem ? <p className="md-problem" role="alert">{problem}</p> : null}

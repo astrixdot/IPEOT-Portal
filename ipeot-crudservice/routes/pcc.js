@@ -323,11 +323,20 @@ router.post("/pcc/inbox/:id/return", requirePerm("PCC_PROJECT_CENTER"), async (r
         [iid, prop.rows[0].instance_id, prop.rows[0].current_stage_id, user.id, remarks],
       );
       await c.query(`UPDATE pragati.proposal SET status = 'RETURNED', updated_at = now() WHERE proposal_id = $1`, [req.params.id]);
-      if (prop.rows[0].wc_coordinator_user_id) {
+      const recipients = await c.query(
+        `SELECT DISTINCT a.user_id
+         FROM core.user_role_assignment a
+         JOIN core.role r ON r.role_id = a.role_id
+         WHERE a.institute_id = $1 AND r.role_code = 'WC_COORDINATOR' AND a.work_centre_id = $2
+           AND a.is_active AND a.revoked_at IS NULL AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)`,
+        [iid, prop.rows[0].work_centre_id],
+      );
+      const recipientIds = [...new Set([...recipients.rows.map((row) => row.user_id), prop.rows[0].submitted_by, prop.rows[0].wc_coordinator_user_id].filter(Boolean))];
+      for (const userId of recipientIds) {
         await c.query(
           `INSERT INTO notif.notification (institute_id, user_id, event_code, channel, subject, body, entity_type, entity_id, status, notification_type)
            VALUES ($1,$2,'RETURNED','IN_APP','Proposal returned',$3,'PROPOSAL',$4,'UNREAD','Review')`,
-          [iid, prop.rows[0].wc_coordinator_user_id, remarks, req.params.id],
+          [iid, userId, remarks, req.params.id],
         );
       }
     });
@@ -534,7 +543,7 @@ router.get("/pcc/work-centres", requirePerm("PCC_WORK_CENTRES"), async (req, res
      JOIN master.work_centre w ON w.work_centre_id = h.work_centre_id
      LEFT JOIN core.user_account wo ON wo.user_id = h.outgoing_user_id
      LEFT JOIN core.user_account wi ON wi.user_id = h.incoming_user_id
-     WHERE h.institute_id = $1 AND h.status NOT IN ('EFFECTIVE','CANCELLED','DRAFT')
+     WHERE h.institute_id = $1 AND h.status IN ('PCC_UPDATE','PENDING_EFFECTIVE')
      ORDER BY h.created_at DESC`,
     [iid],
   );
@@ -552,30 +561,22 @@ router.post("/pcc/work-centres/handover/:id/update-master", requirePerm("PCC_WOR
       return res.status(404).json({ error: "not_found" });
     }
     const row = h.rows[0];
+    if (String(row.institute_id) !== String(instituteId(user))) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "not_found" });
+    }
+    if (row.status !== "PCC_UPDATE" && row.status !== "PENDING_EFFECTIVE") {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ error: "handover_not_ready", detail: "Incoming acceptance and L-1 approval are required before the master is updated." });
+    }
     await client.query(
-      `UPDATE core.user_role_assignment SET is_active = false, valid_to = CURRENT_DATE, updated_at = now()
-       WHERE work_centre_id = $1 AND is_active
-         AND role_id = core.role_id_for('WC_COORDINATOR', $3)
-         AND user_id = $2`,
-      [row.work_centre_id, row.outgoing_user_id, row.institute_id],
+      `UPDATE core.coordinator_handover SET status = 'PENDING_EFFECTIVE', updated_at = now(), updated_by = $2 WHERE handover_id = $1`,
+      [req.params.id, user.id],
     );
-    const role = await client.query(`SELECT core.role_id_for('WC_COORDINATOR', $1) AS role_id`, [row.institute_id]);
-    await client.query(
-      `INSERT INTO core.user_role_assignment (institute_id, user_id, role_id, work_centre_id, valid_from, granted_by_user_id, is_active)
-       VALUES ($1,$2,$3,$4,COALESCE($5::date, CURRENT_DATE),$6,true)`,
-      [row.institute_id, row.incoming_user_id, role.rows[0].role_id, row.work_centre_id, row.effective_from, user.id],
-    );
-    await client.query(
-      `UPDATE pragati.awp_cycle_work_centre SET coordinator_user_id = $1
-       WHERE work_centre_id = $2 AND cycle_id IN (SELECT cycle_id FROM pragati.awp_cycle WHERE status = 'OPEN')`,
-      [row.incoming_user_id, row.work_centre_id],
-    );
-    await client.query(`UPDATE core.coordinator_handover SET status = 'EFFECTIVE', updated_at = now(), updated_by = $2 WHERE handover_id = $1`, [
-      req.params.id,
-      user.id,
-    ]);
+    await client.query(`SELECT core.apply_handover($1, $2)`, [req.params.id, user.id]);
+    const after = await client.query(`SELECT status FROM core.coordinator_handover WHERE handover_id = $1`, [req.params.id]);
     await client.query("COMMIT");
-    res.json({ ok: true });
+    res.json({ ok: true, status: after.rows[0]?.status || "PENDING_EFFECTIVE" });
   } catch (err) {
     await client.query("ROLLBACK");
     sendError(res, err);

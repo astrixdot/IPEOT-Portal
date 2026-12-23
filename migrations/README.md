@@ -84,7 +84,7 @@ Business schema is **`pragati`** (renamed from `pravah`). Apply:
 
 Schemas: `core`, `master`, `pragati`, `wf`, `doc`, `notif`, `audit`, `integ`, `rpt`, plus Phase-2-ready `proj`.
 
-Development sign-in (when `LDAP_URL` is empty), password `Ipeot@123`:
+Development sign-in, password `Ipeot@123`. These accounts still work when LDAP is configured:
 
 | CPF | Role |
 |-----|------|

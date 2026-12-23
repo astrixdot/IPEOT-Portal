@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api";
 import { Card, DeptChip, Empty, Loading, PageHead, Pill, WC_API, categoryTone, fmtShort, useWcContext } from "./wcui";
-import type { WcProposalRow } from "./WcDashboard";
+import { inCycle, type CycleScope, type WcProposalRow } from "./WcDashboard";
 
 type SortKey = "updated" | "number" | "title" | "submitted" | "category" | "stage";
 
@@ -18,11 +18,25 @@ const SORTS: { id: SortKey; label: string }[] = [
   { id: "stage", label: "Current stage" },
 ];
 
-export function WcProjectStatus() {
+export function WcProjectStatus({ embedded = false, onOpen }: { embedded?: boolean; onOpen?: (proposalId: number) => void }) {
   const navigate = useNavigate();
   const ctx = useWcContext();
-  const q = useQuery({ queryKey: ["wc-dashboard"], queryFn: () => api<{ fyLabel: string | null; projects: WcProposalRow[] }>(`${WC_API}/dashboard`) });
-  const projects = q.data?.projects || [];
+  const q = useQuery({
+    queryKey: ["wc-dashboard"],
+    queryFn: () => api<{ fyLabel: string | null; projects: WcProposalRow[]; scope?: CycleScope | null; cycles?: CycleScope[] }>(`${WC_API}/dashboard`),
+  });
+  const [params] = useSearchParams();
+  // "" follows the default: the open AWP cycle, else the latest closed one.
+  const [picked, setPicked] = useState(params.get("cycle") || "");
+  const cycles = q.data?.cycles || [];
+  const year = picked || (q.data?.scope ? String(q.data.scope.cycle_id) : "all");
+  const chosen = cycles.find((cycle) => String(cycle.cycle_id) === year) || null;
+  const projects = useMemo(() => {
+    const all = q.data?.projects || [];
+    if (!chosen) return all;
+    return all.filter((row) => row.status !== "REJECTED" && inCycle(row, chosen));
+  }, [q.data?.projects, chosen]);
+  const scopeLabel = chosen ? `${chosen.title}${chosen.is_open ? " · open" : ""}` : "All years";
   const [term, setTerm] = useState("");
   const [submitted, setSubmitted] = useState("all");
   const [category, setCategory] = useState("all");
@@ -55,7 +69,7 @@ export function WcProjectStatus() {
 
   useEffect(() => {
     setPage(1);
-  }, [term, submitted, category, stage, sort, asc]);
+  }, [term, submitted, category, stage, sort, asc, year]);
 
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const current = Math.min(page, pageCount);
@@ -69,16 +83,21 @@ export function WcProjectStatus() {
 
   return (
     <>
-      <PageHead
-        crumbs={[{ label: "Dashboard", to: "/wc" }, { label: wcName }, { label: "Project status" }]}
-        title="Project-wise status"
-        right={<span className="text-[13px] text-wc-ink2">FY {q.data?.fyLabel || "—"} · {projects.length} projects</span>}
-      />
+      {embedded ? (
+null
+      ) : (
+        <PageHead
+          crumbs={[{ label: "Dashboard", to: "/wc" }, { label: wcName }, { label: "Project status" }]}
+          title="Project-wise status"
+          right={<span className="text-[13px] text-wc-ink2">{scopeLabel} · {projects.length} projects</span>}
+        />
+      )}
       {!q.data ? (
         <Loading label={q.isError ? "Project status could not be loaded." : "Loading projects…"} />
       ) : (
         <Card
-          title="Click a project for details, timeline, report and feedback"
+          title={`${scopeLabel} · ${projects.length} projects`}
+          className={embedded ? "border-0! shadow-none! rounded-[18px]! ring-1 ring-wc-line-soft" : undefined}
           bodyClass="p-0"
           right={<span>{rows.length ? `${start + 1}–${start + visible.length} of ${rows.length}` : "0 shown"}</span>}
         >
@@ -89,10 +108,21 @@ export function WcProjectStatus() {
                 value={term}
                 onChange={(e) => setTerm(e.target.value)}
                 placeholder="Search proposal number, title, department or officer"
-                className="h-10 w-full rounded-full border border-[var(--wc-field-line)] bg-white px-4 text-sm text-wc-ink"
+                className="h-10 w-full rounded-full border-0 bg-[#faf6ec] px-4 text-sm text-wc-ink outline-none focus:ring-2 focus:ring-wc-yellow"
               />
             </label>
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+              <label className="text-[12px] font-semibold text-wc-ink2">
+                AWP cycle
+                <select value={year} onChange={(e) => setPicked(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-[var(--wc-field-line)] bg-white px-2 text-sm font-medium text-wc-ink">
+                  {cycles.map((cycle) => (
+                    <option key={cycle.cycle_id} value={String(cycle.cycle_id)}>
+                      {cycle.title} · {cycle.is_open ? "Open" : "Closed"}
+                    </option>
+                  ))}
+                  <option value="all">All years</option>
+                </select>
+              </label>
               <Filter label="Submitted as" value={submitted} onChange={setSubmitted} options={submittedOptions} />
               <Filter label="IPEOT category" value={category} onChange={setCategory} options={categoryOptions} />
               <Filter label="Current stage" value={stage} onChange={setStage} options={stageOptions} />
@@ -110,8 +140,8 @@ export function WcProjectStatus() {
             </div>
           </div>
           {rows.length ? (
-            <div ref={listRef} className="overflow-x-auto">
-              <table className="w-full min-w-[820px] text-left text-[13px]">
+            <div ref={listRef} className="md-sheet overflow-x-auto">
+              <table>
                 <thead>
                   <tr className="border-b border-wc-line-soft bg-wc-panel text-[11.5px] tracking-wide text-wc-ink3 uppercase">
                     <th className="px-5 py-2.5 font-semibold">Proposal / project</th>
@@ -123,7 +153,7 @@ export function WcProjectStatus() {
                 </thead>
                 <tbody>
                   {visible.map((row) => (
-                    <tr key={row.proposal_id} onClick={() => navigate(`/wc/proposals/${row.proposal_id}`)} className="cursor-pointer border-b border-wc-line-soft last:border-0 hover:bg-wc-yellow-soft/50">
+                    <tr key={row.proposal_id} onClick={() => (onOpen ? onOpen(row.proposal_id) : navigate(`/wc/proposals/${row.proposal_id}`))} className="cursor-pointer border-b border-wc-line-soft last:border-0 hover:bg-[#fffcf3]">
                       <td className="px-5 py-3">
                         <p className="font-mono text-[11.5px] font-semibold text-wc-gold">{row.proposal_no}</p>
                         <p className="font-semibold text-wc-ink">{row.title}</p>
@@ -138,7 +168,7 @@ export function WcProjectStatus() {
                         <Pill tone={row.stage_tone} dot>{row.stage_label}</Pill>
                         <p className="mt-1 text-[11.5px] text-wc-ink3">since {fmtShort(row.stage_since)}</p>
                       </td>
-                      <td className="px-5 py-3 text-right"><span className="font-semibold whitespace-nowrap text-wc-gold">Details →</span></td>
+                      <td className="px-5 py-3 text-right"><span className="font-semibold whitespace-nowrap text-wc-gold">View</span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -211,6 +241,7 @@ function Filter({ label, value, onChange, options }: { label: string; value: str
     </label>
   );
 }
+
 
 function unique(values: Array<string | null | undefined>) {
   return [...new Set(values.filter((value): value is string => Boolean(value)))].sort((a, b) => a.localeCompare(b));

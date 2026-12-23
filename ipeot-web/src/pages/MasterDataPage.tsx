@@ -24,7 +24,7 @@ import type {
 const SUBTITLES: Partial<Record<Screen, string>> = {
   home: "The registers behind every proposal.",
   approvals: "An edit to a department, study type, laboratory, category or template waits here for the I/C PCC. A change to the approval route waits for Head TSG (L-II). Nothing changes until it is approved.",
-  users: "Officer details come from SAP by CPF. Set the role, its unit and how long it lasts.",
+  users: "Look up an existing officer by CPF. Set the role, its unit and how long it lasts.",
   delegation: "Another officer acts in the role until the end date.",
   departments: "Each department owns its study types and laboratories.",
   centres: "Each installation belongs to one work centre.",

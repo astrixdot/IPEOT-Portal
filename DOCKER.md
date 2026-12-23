@@ -41,7 +41,7 @@ docker compose --profile queue up -d ipeot-redis
 - Portal (via proxy): http://localhost:8280/
 - Crud DB check: http://localhost:3034/ping
 
-Apply the migrations in `migrations/` in numeric order before sign-in. With `LDAP_URL` unset, development CPFs `100001`–`100009` use password `Ipeot@123` (`100001` is the administrator, `100008` is TAC, `100009` is Director).
+Apply the migrations in `migrations/` in numeric order before sign-in. In development, CPFs `100001`–`100009` use password `Ipeot@123` (`100001` is the administrator, `100008` is TAC, `100009` is Director), including when LDAP is configured.
 
 Production-style (no direct service ports):
 

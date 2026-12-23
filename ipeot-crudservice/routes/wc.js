@@ -102,6 +102,8 @@ SELECT p.proposal_id, p.proposal_no, p.status, p.cycle_id, p.submission_id, p.va
        (p.submitted_by = p.wc_coordinator_user_id) AS by_coordinator,
        oc.category_code AS original_category_code, fc.category_code AS final_category_code,
        p.short_term_marked_at, ws.stage_code, ws.wc_display_label, ws.wc_progress_step,
+       (SELECT e.remarks FROM wf.workflow_event_log e WHERE e.instance_id = p.workflow_instance_id AND e.action_code = 'RETURN' ORDER BY e.performed_at DESC LIMIT 1) AS return_remarks,
+       p.installation_id,
        pr.project_id, pr.status AS project_status, pr.stage_label AS project_stage, pr.report_due_on, pr.completed_on,
        (SELECT count(*)::int FROM pragati.proposal_clarification c WHERE c.proposal_id = p.proposal_id AND c.status = 'OPEN') AS open_actions,
        (SELECT count(*)::int FROM proj.project_feedback f WHERE f.project_id = pr.project_id) AS feedback_count,
@@ -149,18 +151,36 @@ function decorate(r) {
   return {
     ...r,
     submitted_as: r.original_category_code === "SCHEDULED" ? "AWP" : "Unscheduled",
-    final_category: r.status === "REJECTED" ? "—" : decided ? CATEGORY_LABEL[r.final_category_code] || "—" : "Pending IPEOT review",
+    final_category: r.status === "REJECTED" ? "—" : CATEGORY_LABEL[r.final_category_code] || (decided ? "—" : "Pending IPEOT review"),
     stage_label: stage,
     stage_tone: tone,
   };
 }
 
-async function listProposals(c, workCentreId, extra = "", params = []) {
-  const { rows } = await c.query(`${LIST_SQL} ${extra}`, [workCentreId, ...params]);
+function installationScope(user) {
+  if ((user?.roles || []).some((role) => role.code === "WC_COORDINATOR")) return null;
+  const ids = [...new Set((user?.roles || []).flatMap((role) => role.installationIds || []).map(Number).filter(Boolean))];
+  return ids.length ? ids : null;
+}
+
+async function listProposals(c, workCentreId, extra = "", params = [], scopeIds = null) {
+  const scoped = scopeIds?.length ? ` AND (p.installation_id IS NULL OR p.installation_id = ANY($${params.length + 2}::bigint[]))` : "";
+  const { rows } = await c.query(`${LIST_SQL}${scoped} ${extra}`, scopeIds?.length ? [workCentreId, ...params, scopeIds] : [workCentreId, ...params]);
   return rows.map(decorate);
 }
 
 // Shell context -----------------------------------------------------------------
+
+/** "2027-28" → "27-28", the year as it appears in a proposal number. */
+function periodOf(fyLabel) {
+  const m = /^(\d{4})-(\d{2})$/.exec(fyLabel || "");
+  return m ? `${m[1].slice(2)}-${m[2]}` : null;
+}
+
+function belongsToCycle(p, cycle) {
+  if (p.cycle_id != null) return Number(p.cycle_id) === Number(cycle.cycle_id);
+  return Boolean(cycle.period && (p.proposal_no || "").split("/")[2] === cycle.period);
+}
 
 async function latestCycle(c, workCentreId) {
   const { rows } = await c.query(
@@ -171,7 +191,8 @@ async function latestCycle(c, workCentreId) {
      FROM pragati.awp_cycle c
      JOIN pragati.awp_cycle_work_centre cwc ON cwc.cycle_id = c.cycle_id AND cwc.work_centre_id = $1
      LEFT JOIN master.financial_year fy ON fy.fy_id = c.fy_id
-     ORDER BY (c.status = 'OPEN') DESC, c.submission_close_at DESC
+     ORDER BY (c.status = 'OPEN' AND now() BETWEEN c.submission_open_at AND c.submission_close_at) DESC, (c.status = 'OPEN') DESC,
+              fy.fy_label DESC NULLS LAST, c.submission_close_at DESC NULLS LAST
      LIMIT 1`,
     [workCentreId],
   );
@@ -224,14 +245,26 @@ router.get(
     const workCentreId = wcId(user);
     if (!workCentreId) throw fail(400, "No work centre for this user", "no_work_centre");
     const cycle = await latestCycle(c, workCentreId);
-    const all = await listProposals(c, workCentreId, "ORDER BY COALESCE(p.last_submitted_at, p.created_at) DESC");
+    const all = await listProposals(c, workCentreId, "ORDER BY COALESCE(p.last_submitted_at, p.created_at) DESC", [], installationScope(user));
 
     const fy = await c.query(
       `SELECT fy_label, core.period_key(fy_label) AS period FROM master.financial_year
        WHERE current_date BETWEEN start_date AND end_date LIMIT 1`,
     );
-    const period = fy.rows[0]?.period;
-    const inFy = all.filter((p) => p.proposal_no && p.status !== "REJECTED" && (!period || p.proposal_no.split("/")[2] === period));
+    // The dashboard looks at one AWP cycle: the open one, else the latest closed one.
+    // A proposal belongs to it by cycle, or, for an unscheduled request with no cycle, by the year in its number.
+    const cycles = await c.query(
+      `SELECT c.cycle_id, c.title, c.status, fy.fy_label,
+              (c.status = 'OPEN' AND now() BETWEEN c.submission_open_at AND c.submission_close_at) AS is_open
+       FROM pragati.awp_cycle c
+       JOIN pragati.awp_cycle_work_centre cwc ON cwc.cycle_id = c.cycle_id AND cwc.work_centre_id = $1
+       LEFT JOIN master.financial_year fy ON fy.fy_id = c.fy_id
+       ORDER BY 5 DESC, (c.status = 'OPEN') DESC, fy.fy_label DESC NULLS LAST, c.submission_close_at DESC NULLS LAST`,
+      [workCentreId],
+    );
+    const scope = cycles.rows[0] ? { ...cycles.rows[0], period: periodOf(cycles.rows[0].fy_label) } : null;
+    const inScope = (p) => (scope ? belongsToCycle(p, scope) : Boolean(fy.rows[0]?.period && (p.proposal_no || "").split("/")[2] === fy.rows[0].period));
+    const inFy = all.filter((p) => p.proposal_no && p.status !== "REJECTED" && inScope(p));
     const decidedCat = (p) => p.final_category_code;
     const inCycle = cycle ? all.filter((p) => p.cycle_id === cycle.cycle_id) : [];
 
@@ -251,11 +284,24 @@ router.get(
       [user.id],
     );
     const unreadIds = new Set(unreadAsset.rows.map((r) => String(r.entity_id)));
+    // Who can act for this work centre, for the coordinator's access summary.
+    const access = await c.query(
+      `SELECT count(*) FILTER (WHERE r.role_code IN ('L3_PROPOSER', 'WC_L2'))::int AS submitters,
+              count(*) FILTER (WHERE r.role_code = 'WC_VIEWER')::int AS viewers,
+              count(*) FILTER (WHERE a.valid_to IS NOT NULL AND a.valid_to <= CURRENT_DATE + 30)::int AS expiring,
+              (SELECT count(*)::int FROM core.access_request ar
+               WHERE ar.work_centre_id = $1 AND ar.institute_id = $2 AND ar.status = 'PENDING') AS pending
+       FROM core.user_role_assignment a JOIN core.role r ON r.role_id = a.role_id
+       WHERE a.work_centre_id = $1 AND a.institute_id = $2 AND a.is_active AND a.revoked_at IS NULL
+         AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)
+         AND r.role_code IN ('L3_PROPOSER', 'WC_L2', 'WC_VIEWER')`,
+      [workCentreId, instituteId(user)],
+    );
     const latest = await c.query(
       `SELECT n.notification_id, n.subject, n.body, n.notification_type, n.created_at, n.due_at, n.status, n.entity_id, p.proposal_no
        FROM notif.notification n
        LEFT JOIN pragati.proposal p ON p.proposal_id = n.entity_id AND n.entity_type = 'PROPOSAL'
-       WHERE n.user_id = $1 ORDER BY n.created_at DESC LIMIT 4`,
+       WHERE n.user_id = $1 ORDER BY n.created_at DESC LIMIT 6`,
       [user.id],
     );
 
@@ -280,6 +326,11 @@ router.get(
         .map((p) => ({ ...p, is_new: unreadIds.has(String(p.proposal_id)) })),
       projects: all.filter((p) => p.status !== "DRAFT"),
       latestFromIpeot: latest.rows,
+      access: access.rows[0],
+      scope,
+      cycles: cycles.rows.map((row) => ({ ...row, period: periodOf(row.fy_label) })),
+      returnedAll: all.filter((p) => p.status === "RETURNED").length,
+      newUnscheduled: unreadIds.size,
     };
   }),
 );
@@ -533,7 +584,12 @@ async function loadDraft(c, workCentreId, proposalId) {
 router.get(
   "/wc/drafts/:id",
   requirePerm("PROPOSAL_READ", "PROPOSAL_SUBMIT_UNSCHEDULED"),
-  handle(async (c, req) => loadDraft(c, wcId(req.session.user), req.params.id)),
+  handle(async (c, req) => {
+    const draft = await loadDraft(c, wcId(req.session.user), req.params.id);
+    const scope = installationScope(req.session.user);
+    if (scope && draft.installationId && !scope.includes(Number(draft.installationId))) throw fail(404, "Proposal not found", "not_found");
+    return draft;
+  }),
 );
 
 // AWP submission --------------------------------------------------------------------
@@ -591,7 +647,7 @@ router.get(
     ]);
     const submission = sub.rows[0] || null;
     const projects = submission
-      ? await listProposals(c, workCentreId, "AND p.submission_id = $2 ORDER BY p.proposal_id", [submission.submission_id])
+      ? await listProposals(c, workCentreId, "AND p.submission_id = $2 ORDER BY p.proposal_id", [submission.submission_id], installationScope(user))
       : [];
     return { cycle, submission, projects, workCentre: wc, coordinator };
   }),
@@ -804,7 +860,7 @@ router.get(
       workCentreId,
     ]);
     const s = sub.rows[0];
-    const rows = s ? await listProposals(c, workCentreId, "AND p.submission_id = $2 ORDER BY p.proposal_id", [s.submission_id]) : [];
+    const rows = s ? await listProposals(c, workCentreId, "AND p.submission_id = $2 ORDER BY p.proposal_id", [s.submission_id], installationScope(user)) : [];
     const wc = await workCentreRow(c, workCentreId);
     const blocks = [
       { text: "Institute of Petroleum Engineering & Offshore Technology, ONGC Panvel", size: 10 },
@@ -1217,6 +1273,7 @@ router.get(
        AND ($3::text IS NULL OR p.proposal_no IS NULL OR split_part(p.proposal_no, '/', 3) = $3)
        ORDER BY COALESCE(p.first_submitted_at, p.created_at) DESC`,
       [user.id, period || null],
+      installationScope(user),
     );
     return { items, fyLabel: fy.rows[0]?.fy_label || null };
   }),
@@ -1386,6 +1443,11 @@ router.post(
     if (!["REPLY", "EXTENSION", "ACTIONED", "ASSIGN"].includes(code)) throw fail(400, "Unknown action", "bad_action");
     if (code === "REPLY" && !String(response || "").trim() && !documentId) throw fail(400, "Type a reply or attach a file", "empty_reply");
     if (code === "ASSIGN" && !assignToUserId) throw fail(400, "Choose an asset officer", "no_assignee");
+    const grantRoles = (user.roles || []).filter((role) => ["L3_PROPOSER", "WC_L2", "WC_VIEWER"].includes(role.code));
+    const coordinator = (user.roles || []).some((role) => role.code === "WC_COORDINATOR");
+    if (!coordinator && grantRoles.length && grantRoles.every((role) => (role.permissionCodes || []).length && !(role.permissionCodes || []).includes("REPLY_REVIEWS"))) {
+      throw fail(403, "This access does not include replying to IPEOT reviews", "forbidden");
+    }
     const n = await c.query(`SELECT * FROM notif.notification WHERE notification_id = $1 AND user_id = $2`, [req.params.id, user.id]);
     const note = n.rows[0];
     if (!note) throw fail(404, "Notification not found", "not_found");
@@ -1474,8 +1536,12 @@ router.get(
        LEFT JOIN master.financial_year fy ON p.completed_on BETWEEN fy.start_date AND fy.end_date
        LEFT JOIN LATERAL (SELECT document_id FROM proj.report_publication x WHERE x.project_id = p.project_id ORDER BY x.published_at DESC LIMIT 1) r ON true
        WHERE p.work_centre_id = $1 AND p.status = 'COMPLETED' AND p.completed_on >= (CURRENT_DATE - INTERVAL '3 years')
+         AND ($2::bigint[] IS NULL OR EXISTS (
+           SELECT 1 FROM pragati.proposal pr
+           WHERE pr.proposal_id = p.proposal_id AND (pr.installation_id IS NULL OR pr.installation_id = ANY ($2::bigint[]))
+         ) OR p.proposal_id IS NULL)
        ORDER BY p.completed_on DESC NULLS LAST`,
-      [wcId(user)],
+      [wcId(user), installationScope(user)],
     );
     const items = rows.map((r) => {
       const d = r.completed_on ? new Date(r.completed_on) : null;
@@ -1524,17 +1590,40 @@ router.post(
 
 // User access -----------------------------------------------------------------------
 
+/**
+ * A coordinator authorises only officers on the rolls of the coordinator's own work centre:
+ * the officer's home work centre in core.user_account must be that work centre. An account
+ * with no home work centre is refused too; the administrator records it first.
+ */
+async function refuseOtherWorkCentre(c, officer, workCentreId) {
+  if (!workCentreId) throw fail(403, "Your coordinator role has no work centre, so you cannot authorise officers", "no_work_centre");
+  if (officer.work_centre_id != null && Number(officer.work_centre_id) === Number(workCentreId)) return;
+  const own = await c.query(`SELECT work_centre_name FROM master.work_centre WHERE work_centre_id = $1`, [workCentreId]);
+  const here = own.rows[0]?.work_centre_name || "your work centre";
+  if (officer.work_centre_id == null) {
+    throw fail(403, `${officer.full_name} has no work centre on record, so they cannot be given access at ${here}. Ask the portal administrator to record their work centre.`, "other_work_centre");
+  }
+  const theirs = await c.query(`SELECT work_centre_name FROM master.work_centre WHERE work_centre_id = $1`, [officer.work_centre_id]);
+  throw fail(
+    403,
+    `${officer.full_name} belongs to ${theirs.rows[0]?.work_centre_name || "another work centre"}, not ${here}. Only that work centre's coordinator can grant them access.`,
+    "other_work_centre",
+  );
+}
+
 router.get(
   "/wc/directory/:cpf",
   requirePerm("WC_USER_AUTHORIZE", "HANDOVER_INITIATE"),
   handle(async (c, req) => {
     const { rows } = await c.query(
-      `SELECT u.user_id, u.cpf_no, u.full_name, u.designation, u.org_unit_name, u.email, w.work_centre_name
+      `SELECT u.user_id, u.cpf_no, u.full_name, u.designation, u.org_unit_name, u.email, u.work_centre_id, w.work_centre_name
        FROM core.user_account u LEFT JOIN master.work_centre w ON w.work_centre_id = u.work_centre_id
        WHERE u.cpf_no = $1 AND u.is_active`,
       [String(req.params.cpf).trim()],
     );
-    if (!rows[0]) throw fail(404, "CPF not found in the SAP employee directory", "not_found");
+    if (!rows[0]) throw fail(404, "No active account exists for that CPF. Ask an administrator to add the officer.", "not_found");
+    // The access page looks up officers to authorise; handover may name an incoming coordinator from elsewhere.
+    if (req.query.for === "access") await refuseOtherWorkCentre(c, rows[0], wcId(req.session.user));
     return rows[0];
   }),
 );
@@ -1552,6 +1641,7 @@ router.get(
                 a.assignment_id, r.role_code, r.role_name, a.valid_from, a.valid_to, a.scope_installation_ids, a.scope_label,
                 a.permission_codes, a.is_active AS assignment_active, a.revoked_at,
                 CASE WHEN a.revoked_at IS NOT NULL OR NOT a.is_active THEN 'REVOKED'
+                     WHEN a.valid_from IS NOT NULL AND a.valid_from > CURRENT_DATE THEN 'SCHEDULED'
                      WHEN a.valid_to IS NOT NULL AND a.valid_to < CURRENT_DATE THEN 'EXPIRED'
                      WHEN a.valid_to IS NOT NULL THEN 'EXPIRES' ELSE 'ACTIVE' END AS access_status
          FROM core.user_role_assignment a
@@ -1599,8 +1689,10 @@ router.post(
     const workCentreId = wcId(user);
     const { cpfNo, roleCode, validFrom, validTo, installationIds, scopeLabel, permissions } = req.body || {};
     if (!cpfNo) throw fail(400, "Enter the CPF number", "validation");
-    const target = await c.query(`SELECT user_id, full_name FROM core.user_account WHERE cpf_no = $1`, [cpfNo]);
-    if (!target.rows[0]) throw fail(404, "CPF not found in the SAP employee directory — use Fetch from SAP first", "not_found");
+    const target = await c.query(`SELECT user_id, full_name, is_active, work_centre_id FROM core.user_account WHERE cpf_no = $1`, [cpfNo]);
+    if (!target.rows[0]) throw fail(404, "No account exists for that CPF. Ask an administrator to add the officer, then look the CPF up again.", "not_found");
+    if (!target.rows[0].is_active) throw fail(400, "That account is deactivated", "inactive_account");
+    await refuseOtherWorkCentre(c, target.rows[0], workCentreId);
     const role = await c.query(
       `SELECT t.role_id FROM core.role t JOIN core.role_grant_rule g ON g.grantable_role_id = t.role_id AND g.is_active
        JOIN core.role grantor ON grantor.role_id = g.grantor_role_id
@@ -1609,6 +1701,19 @@ router.post(
       [roleCode, iid],
     );
     if (!role.rows[0]) throw fail(400, "The coordinator cannot grant this access type", "bad_role");
+    const duplicate = await c.query(
+      `SELECT 1 FROM core.user_role_assignment a
+       WHERE a.user_id = $1 AND a.role_id = $2 AND a.institute_id = $3 AND a.work_centre_id = $4
+         AND a.is_active AND a.revoked_at IS NULL AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)`,
+      [target.rows[0].user_id, role.rows[0].role_id, iid, workCentreId],
+    );
+    if (duplicate.rows[0]) throw fail(409, "That officer already holds this access at this work centre", "already_granted");
+    await c.query(
+      `INSERT INTO core.user_institute_membership (user_id, institute_id, is_default, status)
+       VALUES ($1, $2, false, 'ACTIVE')
+       ON CONFLICT (user_id, institute_id) DO UPDATE SET status = 'ACTIVE'`,
+      [target.rows[0].user_id, iid],
+    );
     const perms = (permissions || []).filter((p) => PERMISSIONS.includes(p));
     if (roleCode === "WC_VIEWER") {
       const i = perms.indexOf("SUBMIT_UNSCHEDULED");
@@ -1672,6 +1777,7 @@ router.post(
     const user = req.session.user;
     const decide = String(req.body?.decision || "").toUpperCase();
     if (!["APPROVED", "REJECTED"].includes(decide)) throw fail(400, "Invalid decision", "invalid_decision");
+    if (decide === "REJECTED" && !String(req.body?.remarks || "").trim()) throw fail(400, "Give a reason for rejecting the request", "remarks_required");
     const ar = await c.query(`SELECT a.*, r.role_code FROM core.access_request a JOIN core.role r ON r.role_id = a.requested_role_id
                               WHERE a.access_request_id = $1 AND a.work_centre_id = $2 AND a.status = 'PENDING'`, [req.params.id, wcId(user)]);
     const row = ar.rows[0];
@@ -1683,6 +1789,15 @@ router.post(
       req.body?.remarks || null,
     ]);
     if (decide === "APPROVED") {
+      // The request carries the work centre from the requester's session; check the account as it is now.
+      const officer = await c.query(`SELECT full_name, work_centre_id FROM core.user_account WHERE user_id = $1`, [row.user_id]);
+      await refuseOtherWorkCentre(c, officer.rows[0], wcId(user));
+      await c.query(
+        `INSERT INTO core.user_institute_membership (user_id, institute_id, is_default, status)
+         VALUES ($1,$2,false,'ACTIVE')
+         ON CONFLICT (user_id, institute_id) DO UPDATE SET status = 'ACTIVE'`,
+        [row.user_id, row.institute_id],
+      );
       await c.query(
         `INSERT INTO core.user_role_assignment (institute_id, user_id, role_id, work_centre_id, valid_from, granted_by_user_id, granted_via_request_id,
            is_active, scope_label, permission_codes)
@@ -1725,8 +1840,68 @@ router.post(
       [req.params.assignmentId, user.id, req.body?.reason || "Revoked by coordinator", wcId(user)],
     );
     if (!r.rows[0]) throw fail(404, "Access not found", "not_found");
+    const holder = await c.query(`SELECT user_id FROM core.user_role_assignment WHERE assignment_id = $1`, [req.params.assignmentId]);
+    if (holder.rows[0]) {
+      await c.query(
+        `INSERT INTO notif.notification (institute_id, user_id, event_code, channel, subject, body, status, notification_type, from_label)
+         VALUES ($1,$2,'ACCESS_REVOKED','IN_APP','Portal access revoked',$3,'UNREAD','Update',$4)`,
+        [instituteId(user), holder.rows[0].user_id, req.body?.reason || "Your work centre access was revoked.", `${user.name} · Coordinator`],
+      );
+    }
     await audit(c, user, "REVOKE", "core", "user_role_assignment", req.params.assignmentId, { reason: req.body?.reason });
   }),
+);
+
+router.post(
+  "/wc/access/requests",
+  handleTx(async (c, req) => {
+    const user = req.session.user;
+    const iid = instituteId(user);
+    const workCentreId = user.workCentreId;
+    const roleCode = String(req.body?.roleCode || "");
+    if (!iid || !workCentreId) throw fail(400, "Your account has no work centre, so an access request cannot be raised", "no_work_centre");
+    if (!["L3_PROPOSER", "WC_L2", "WC_VIEWER"].includes(roleCode)) throw fail(400, "Choose unscheduled submitter, L-2, or viewer", "bad_role");
+    const role = await c.query(
+      `SELECT t.role_id FROM core.role t
+       JOIN core.role_grant_rule g ON g.grantable_role_id = t.role_id AND g.is_active
+       JOIN core.role grantor ON grantor.role_id = g.grantor_role_id AND grantor.role_id = core.role_id_for('WC_COORDINATOR', $2)
+       WHERE t.role_code = $1 AND g.institute_id = $2`,
+      [roleCode, iid],
+    );
+    if (!role.rows[0]) throw fail(400, "That access type cannot be requested at this work centre", "bad_role");
+    const held = await c.query(
+      `SELECT 1 FROM core.user_role_assignment a
+       WHERE a.user_id = $1 AND a.institute_id = $2 AND a.work_centre_id = $3 AND a.role_id = $4
+         AND a.is_active AND a.revoked_at IS NULL AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)`,
+      [user.id, iid, workCentreId, role.rows[0].role_id],
+    );
+    if (held.rows[0]) throw fail(409, "You already hold this access", "already_granted");
+    const pending = await c.query(
+      `SELECT 1 FROM core.access_request WHERE user_id = $1 AND institute_id = $2 AND work_centre_id = $3 AND status = 'PENDING'`,
+      [user.id, iid, workCentreId],
+    );
+    if (pending.rows[0]) throw fail(409, "You already have a pending access request for this work centre", "request_pending");
+    const created = await c.query(
+      `INSERT INTO core.access_request (institute_id, user_id, work_centre_id, requested_role_id, requested_by, justification, status)
+       VALUES ($1,$2,$3,$4,$2,$5,'PENDING') RETURNING access_request_id`,
+      [iid, user.id, workCentreId, role.rows[0].role_id, String(req.body?.justification || "").trim() || null],
+    );
+    const coordinators = await c.query(
+      `SELECT a.user_id FROM core.user_role_assignment a
+       WHERE a.institute_id = $1 AND a.work_centre_id = $2 AND a.is_active AND a.revoked_at IS NULL
+         AND a.role_id = core.role_id_for('WC_COORDINATOR', $1)`,
+      [iid, workCentreId],
+    );
+    for (const row of coordinators.rows) {
+      await c.query(
+        `INSERT INTO notif.notification (institute_id, user_id, event_code, channel, subject, body, entity_type, entity_id, status, notification_type, from_label)
+         VALUES ($1,$2,'ACCESS_REQUESTED','IN_APP','Access request',$3,'ACCESS_REQUEST',$4,'UNREAD','Review',$5)`,
+        [iid, row.user_id, `${user.name} requested ${roleCode === "WC_VIEWER" ? "viewer" : "unscheduled submitter"} access.`, created.rows[0].access_request_id, user.name],
+      );
+    }
+    await audit(c, user, "REQUEST", "core", "access_request", created.rows[0].access_request_id, { roleCode });
+    return { accessRequestId: created.rows[0].access_request_id, status: "PENDING" };
+  }, 201),
 );
 
 // Handover of charge -------------------------------------------------------------------
@@ -1757,10 +1932,36 @@ async function handoverInventory(c, workCentreId, instituteId) {
 
 router.get(
   "/wc/handover",
-  requirePerm("HANDOVER_INITIATE"),
   handle(async (c, req) => {
     const user = req.session.user;
+    const perms = user.permissions || [];
+    const canOpen = perms.includes("HANDOVER_INITIATE") || perms.includes("HANDOVER_APPROVE") || perms.includes("SYS_ADMIN") || (user.roles || []).some((role) => role.code === "SYS_ADMIN");
     const workCentreId = wcId(user);
+    const pending = await c.query(
+      `SELECT h.handover_id, h.status, h.reason, h.effective_from, h.handover_type, h.handover_note,
+              wo.full_name AS outgoing_name, wi.full_name AS incoming_name, w.work_centre_name,
+              CASE WHEN h.incoming_user_id = $1 AND h.status = 'INCOMING_ACCEPT' THEN 'ACCEPT'
+                   WHEN h.status = 'L1_APPROVE' THEN 'L1'
+                   ELSE NULL END AS action
+       FROM core.coordinator_handover h
+       JOIN master.work_centre w ON w.work_centre_id = h.work_centre_id
+       JOIN core.user_account wo ON wo.user_id = h.outgoing_user_id
+       LEFT JOIN core.user_account wi ON wi.user_id = h.incoming_user_id
+       WHERE h.institute_id = $2
+         AND (
+           (h.incoming_user_id = $1 AND h.status = 'INCOMING_ACCEPT')
+           OR (h.status = 'L1_APPROVE' AND EXISTS (
+             SELECT 1 FROM core.user_role_assignment a
+             WHERE a.user_id = $1 AND a.institute_id = h.institute_id AND a.work_centre_id = h.work_centre_id
+               AND a.role_id = core.role_id_for('WC_L1', h.institute_id)
+               AND a.is_active AND a.revoked_at IS NULL
+           ))
+         )
+       ORDER BY h.created_at DESC`,
+      [user.id, instituteId(user)],
+    );
+    if (!canOpen) return { current: null, history: [], inventory: null, handovers: [], pending: pending.rows };
+    if (!workCentreId) throw fail(400, "No work centre for this user", "no_work_centre");
     const [current, history, inventory, handovers] = await Promise.all([
       c.query(
         `SELECT a.valid_from, u.full_name, u.cpf_no, u.designation
@@ -1792,7 +1993,7 @@ router.get(
         [workCentreId, user.id],
       ),
     ]);
-    return { current: current.rows[0] || null, history: history.rows, inventory, handovers: handovers.rows };
+    return { current: current.rows[0] || null, history: history.rows, inventory, handovers: handovers.rows, pending: pending.rows };
   }),
 );
 
@@ -1806,7 +2007,7 @@ router.post(
     const workCentreId = wcId(user);
     if (!body.incomingCpf) throw fail(400, "Enter the incoming coordinator's CPF", "validation");
     const incoming = await c.query(`SELECT user_id FROM core.user_account WHERE cpf_no = $1 AND is_active`, [body.incomingCpf]);
-    if (!incoming.rows[0]) throw fail(404, "CPF not found in the SAP employee directory", "not_found");
+    if (!incoming.rows[0]) throw fail(404, "No active account exists for that CPF. Ask an administrator to add the officer.", "not_found");
     if (String(incoming.rows[0].user_id) === String(user.id)) throw fail(400, "Choose a different officer as incoming coordinator", "validation");
     if (!body.saveAsDraft && (!body.relievingDate || !body.effectiveFrom || !body.reason)) {
       throw fail(400, "Reason, relieving date and effective date are mandatory", "validation");
@@ -1828,7 +2029,7 @@ router.post(
       body.handoverNote || null,
       body.removeRights !== false,
       body.removeRights !== false ? 30 : null,
-      body.saveAsDraft ? "DRAFT" : "INITIATED",
+      body.saveAsDraft ? "DRAFT" : "INCOMING_ACCEPT",
       user.id,
     ];
     let handoverId;
@@ -1887,8 +2088,110 @@ router.post(
       incomingCpf: body.incomingCpf,
       type: body.handoverType,
     });
-    return { handoverId, status: body.saveAsDraft ? "DRAFT" : "INITIATED" };
+    return { handoverId, status: body.saveAsDraft ? "DRAFT" : "INCOMING_ACCEPT" };
   }, 201),
+);
+
+async function moveHandover(c, handover, stageCode, actorId, action, remarks) {
+  if (!handover.workflow_instance_id) return;
+  const stage = await c.query(
+    `SELECT s.stage_id FROM wf.workflow_instance wi
+     JOIN wf.workflow_stage s ON s.workflow_id = wi.workflow_id AND s.stage_code = $2
+     WHERE wi.instance_id = $1`,
+    [handover.workflow_instance_id, stageCode],
+  );
+  if (!stage.rows[0]) return;
+  const prev = await c.query(`SELECT current_stage_id FROM wf.workflow_instance WHERE instance_id = $1`, [handover.workflow_instance_id]);
+  await c.query(`UPDATE wf.workflow_instance SET current_stage_id = $2 WHERE instance_id = $1`, [handover.workflow_instance_id, stage.rows[0].stage_id]);
+  await c.query(
+    `INSERT INTO wf.workflow_event_log (institute_id, instance_id, from_stage_id, to_stage_id, action_code, performed_by, remarks)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [handover.institute_id, handover.workflow_instance_id, prev.rows[0]?.current_stage_id || null, stage.rows[0].stage_id, action, actorId, remarks || null],
+  );
+}
+
+router.post(
+  "/wc/handover/:id/accept",
+  handleTx(async (c, req) => {
+    const user = req.session.user;
+    const found = await c.query(`SELECT * FROM core.coordinator_handover WHERE handover_id = $1 AND institute_id = $2 FOR UPDATE`, [req.params.id, instituteId(user)]);
+    const handover = found.rows[0];
+    if (!handover || String(handover.incoming_user_id) !== String(user.id) || handover.status !== "INCOMING_ACCEPT") {
+      throw fail(404, "Handover not found", "not_found");
+    }
+    const decision = String(req.body?.decision || "ACCEPT").toUpperCase();
+    if (decision === "REJECT") {
+      if (!String(req.body?.remarks || "").trim()) throw fail(400, "Give a reason for declining the handover", "remarks_required");
+      await c.query(`UPDATE core.coordinator_handover SET status = 'REJECTED', updated_at = now(), updated_by = $2 WHERE handover_id = $1`, [handover.handover_id, user.id]);
+      await moveHandover(c, handover, "INCOMING_ACCEPT", user.id, "REJECT", req.body.remarks);
+      await c.query(
+        `INSERT INTO notif.notification (institute_id, user_id, event_code, channel, subject, body, entity_type, entity_id, status, notification_type, from_label)
+         VALUES ($1,$2,'HANDOVER_DECLINED','IN_APP','Handover declined',$3,'HANDOVER',$4,'UNREAD','Review',$5)`,
+        [handover.institute_id, handover.outgoing_user_id, req.body.remarks, handover.handover_id, user.name],
+      );
+      await audit(c, user, "REJECT", "core", "coordinator_handover", handover.handover_id, { remarks: req.body.remarks });
+      return { status: "REJECTED" };
+    }
+    await c.query(`UPDATE core.coordinator_handover SET status = 'L1_APPROVE', updated_at = now(), updated_by = $2 WHERE handover_id = $1`, [handover.handover_id, user.id]);
+    await moveHandover(c, handover, "L1_APPROVE", user.id, "ACCEPT", req.body?.remarks);
+    const approvers = await c.query(
+      `SELECT a.user_id FROM core.user_role_assignment a
+       WHERE a.institute_id = $1 AND a.work_centre_id = $2 AND a.role_id = core.role_id_for('WC_L1', $1)
+         AND a.is_active AND a.revoked_at IS NULL`,
+      [handover.institute_id, handover.work_centre_id],
+    );
+    for (const row of approvers.rows) {
+      await c.query(
+        `INSERT INTO notif.notification (institute_id, user_id, event_code, channel, subject, body, entity_type, entity_id, status, notification_type, from_label)
+         VALUES ($1,$2,'HANDOVER_L1','IN_APP','Handover waiting for L-1 approval',$3,'HANDOVER',$4,'UNREAD','Review',$5)`,
+        [handover.institute_id, row.user_id, "The incoming coordinator has accepted. Approve or reject the handover.", handover.handover_id, user.name],
+      );
+    }
+    await audit(c, user, "ACCEPT", "core", "coordinator_handover", handover.handover_id, {});
+    return { status: "L1_APPROVE" };
+  }),
+);
+
+router.post(
+  "/wc/handover/:id/l1",
+  requirePerm("HANDOVER_APPROVE"),
+  handleTx(async (c, req) => {
+    const user = req.session.user;
+    const found = await c.query(`SELECT * FROM core.coordinator_handover WHERE handover_id = $1 AND institute_id = $2 FOR UPDATE`, [req.params.id, instituteId(user)]);
+    const handover = found.rows[0];
+    const l1 = await c.query(
+      `SELECT 1 FROM core.user_role_assignment a
+       WHERE a.user_id = $1 AND a.institute_id = $2 AND a.work_centre_id = $3
+         AND a.role_id = core.role_id_for('WC_L1', $2) AND a.is_active AND a.revoked_at IS NULL`,
+      [user.id, handover?.institute_id, handover?.work_centre_id],
+    );
+    if (!handover || handover.status !== "L1_APPROVE" || !l1.rows[0]) throw fail(404, "Handover not found", "not_found");
+    const decision = String(req.body?.decision || "").toUpperCase();
+    if (!["APPROVE", "REJECT"].includes(decision)) throw fail(400, "Approve or reject the handover", "invalid_decision");
+    if (decision === "REJECT" && !String(req.body?.remarks || "").trim()) throw fail(400, "Give a reason for rejecting the handover", "remarks_required");
+    if (decision === "REJECT") {
+      await c.query(`UPDATE core.coordinator_handover SET status = 'REJECTED', updated_at = now(), updated_by = $2 WHERE handover_id = $1`, [handover.handover_id, user.id]);
+      await moveHandover(c, handover, "L1_APPROVE", user.id, "REJECT", req.body.remarks);
+      await audit(c, user, "L1_REJECT", "core", "coordinator_handover", handover.handover_id, { remarks: req.body.remarks });
+      return { status: "REJECTED" };
+    }
+    await c.query(`UPDATE core.coordinator_handover SET status = 'PCC_UPDATE', updated_at = now(), updated_by = $2 WHERE handover_id = $1`, [handover.handover_id, user.id]);
+    await moveHandover(c, handover, "PCC_UPDATE", user.id, "APPROVE", req.body?.remarks);
+    const pcc = await c.query(
+      `SELECT a.user_id FROM core.user_role_assignment a
+       WHERE a.institute_id = $1 AND a.role_id = core.role_id_for('PCC_AWP_CELL', $1) AND a.is_active AND a.revoked_at IS NULL`,
+      [handover.institute_id],
+    );
+    for (const row of pcc.rows) {
+      await c.query(
+        `INSERT INTO notif.notification (institute_id, user_id, event_code, channel, subject, body, entity_type, entity_id, status, notification_type, from_label)
+         VALUES ($1,$2,'HANDOVER_PCC','IN_APP','Handover ready for master update',$3,'HANDOVER',$4,'UNREAD','Review',$5)`,
+        [handover.institute_id, row.user_id, "L-1 has approved the coordinator handover.", handover.handover_id, user.name],
+      );
+    }
+    await audit(c, user, "L1_APPROVE", "core", "coordinator_handover", handover.handover_id, {});
+    return { status: "PCC_UPDATE" };
+  }),
 );
 
 router.get(
@@ -1906,7 +2209,7 @@ router.get(
         [workCentreId, user.id],
       )
     ).rows[0];
-    const open = await listProposals(c, workCentreId, "AND p.status NOT IN ('REJECTED') ORDER BY p.proposal_no NULLS LAST");
+    const open = await listProposals(c, workCentreId, "AND p.status NOT IN ('REJECTED') ORDER BY p.proposal_no NULLS LAST", [], installationScope(user));
     const buf = makePdf([
       { text: "PRAGATI · IPEOT ONGC", size: 10 },
       { text: `Handover of coordinator charge · ${wc.work_centre_name}`, size: 16, bold: true, gap: 10 },
@@ -1943,7 +2246,7 @@ router.get(
   handle(async (c, req) => {
     const user = req.session.user;
     const workCentreId = wcId(user);
-    const [row] = await listProposals(c, workCentreId, "AND p.proposal_id = $2", [req.params.id]);
+    const [row] = await listProposals(c, workCentreId, "AND p.proposal_id = $2", [req.params.id], installationScope(user));
     if (!row) throw fail(404, "Proposal not found", "not_found");
     const draft = await loadDraft(c, workCentreId, req.params.id);
     const extra = await c.query(

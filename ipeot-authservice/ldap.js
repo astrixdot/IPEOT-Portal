@@ -1,9 +1,27 @@
-import ldap from "ldapjs";
+import { Client, EqualityFilter, InvalidCredentialsError } from "ldapts";
 
-const { createClient } = ldap;
+const one = (value) => String([].concat(value ?? [])[0] ?? "");
 
 export function ldapEscapeFilter(value) {
   return String(value).replace(/[\\*()\u0000]/g, (char) => `\\${char.charCodeAt(0).toString(16).padStart(2, "0")}`);
+}
+
+export function normalizeLdapUsername(username) {
+  return String(username || "").split("\\").pop().split("@")[0].trim();
+}
+
+export function ldapServerUrl() {
+  return String(process.env.AD_SERVER || process.env.LDAP_URL || "").trim();
+}
+
+export function ldapConfigured() {
+  return Boolean(ldapServerUrl());
+}
+
+function envFlag(name, fallback) {
+  const value = process.env[name];
+  if (value == null || value === "") return fallback;
+  return String(value).toLowerCase() === "true";
 }
 
 export class LdapError extends Error {
@@ -15,73 +33,149 @@ export class LdapError extends Error {
 }
 
 function isInvalid(err) {
-  return err?.name === "InvalidCredentialsError" || err?.code === 49;
+  return err instanceof InvalidCredentialsError || err?.name === "InvalidCredentialsError" || err?.code === 49;
 }
 
-function openClient() {
-  const client = createClient({
-    url: process.env.LDAP_URL,
-    timeout: 8000,
-    connectTimeout: 8000,
-    reconnect: false,
-  });
-  return client;
-}
-
-function bind(client, dn, password) {
-  return new Promise((resolve, reject) => {
-    const onError = (err) => reject(err);
-    client.once("error", onError);
-    client.bind(dn, password, (err) => {
-      client.removeListener("error", onError);
-      if (err) reject(err);
-      else resolve();
-    });
-  });
-}
-
-function searchDn(client, username) {
-  const template = process.env.LDAP_USER_FILTER || "(sAMAccountName={{username}})";
-  const filter = template.replaceAll("{{username}}", ldapEscapeFilter(username));
-  return new Promise((resolve, reject) => {
-    client.search(
-      process.env.LDAP_BASE_DN,
-      { scope: "sub", filter, attributes: ["dn"], sizeLimit: 2 },
-      (err, res) => {
-        if (err) return reject(err);
-        const dns = [];
-        res.on("searchEntry", (entry) => {
-          const dn = entry.dn?.toString?.() || entry.objectName || "";
-          if (dn) dns.push(String(dn));
-        });
-        res.on("error", reject);
-        res.on("end", () => resolve(dns));
-      },
-    );
-  });
-}
-
-export async function authenticateLdap(username, password) {
-  if (!password) throw new LdapError("invalid");
-  const suffix = process.env.LDAP_UPN_SUFFIX;
-  const client = openClient();
+function tlsOptions(url) {
+  let hostname = "";
   try {
-    if (suffix) {
-      await bind(client, `${username}@${suffix}`, password);
-      return;
-    }
-    if (!process.env.LDAP_BIND_DN || !process.env.LDAP_BASE_DN) {
-      throw new LdapError("unavailable");
-    }
-    await bind(client, process.env.LDAP_BIND_DN, process.env.LDAP_BIND_PASSWORD || "");
-    const dns = await searchDn(client, username);
-    if (dns.length !== 1) throw new LdapError("invalid");
-    await bind(client, dns[0], password);
+    hostname = new URL(url).hostname;
+  } catch {
+    throw new LdapError("unavailable");
+  }
+  return {
+    rejectUnauthorized: envFlag("LDAP_VERIFY_SSL", true),
+    servername: hostname,
+  };
+}
+
+function openClient(url) {
+  const useSsl = envFlag("LDAP_USE_SSL", url.startsWith("ldaps:"));
+  return new Client({
+    url,
+    timeout: 10000,
+    connectTimeout: 5000,
+    tlsOptions: useSsl || url.startsWith("ldaps:") ? tlsOptions(url) : undefined,
+  });
+}
+
+async function prepareClient(client, url) {
+  const useSsl = envFlag("LDAP_USE_SSL", url.startsWith("ldaps:"));
+  const startTls = envFlag("LDAP_START_TLS", url.startsWith("ldap:") && !useSsl);
+  if (!useSsl && startTls && url.startsWith("ldap:")) {
+    await client.startTLS(tlsOptions(url));
+  }
+}
+
+function bindName(user) {
+  const netbios = String(process.env.LDAP_NETBIOS_DOMAIN || "").trim();
+  if (netbios) return `${netbios}\\${user}`;
+  const suffix = String(process.env.LDAP_UPN_SUFFIX || "").trim();
+  if (suffix) return `${user}@${suffix}`;
+  return user;
+}
+
+function entryValue(entry, attribute) {
+  if (!entry) return "";
+  const direct = entry[attribute];
+  if (direct != null) return one(direct);
+  const key = Object.keys(entry).find((name) => name.toLowerCase() === attribute.toLowerCase());
+  return key ? one(entry[key]) : "";
+}
+
+/** Sign in by binding as the user. No service account is used. */
+export async function authenticateLdap(username, password) {
+  const user = normalizeLdapUsername(username);
+  // AD treats an empty password as an anonymous bind, which "succeeds".
+  if (!user || !password) throw new LdapError("invalid");
+  const url = ldapServerUrl();
+  if (!url || !process.env.LDAP_BASE_DN) throw new LdapError("unavailable");
+  const client = openClient(url);
+  try {
+    await prepareClient(client, url);
+    await client.bind(bindName(user), password);
+    const { searchEntries } = await client.search(process.env.LDAP_BASE_DN, {
+      scope: "sub",
+      filter: new EqualityFilter({ attribute: "sAMAccountName", value: user }),
+      attributes: ["sAMAccountName", "displayName", "mail"],
+    });
+    const entry = searchEntries[0];
+    if (!entry) throw new LdapError("invalid");
+    return {
+      username: entryValue(entry, "sAMAccountName") || user,
+      name: entryValue(entry, "displayName"),
+      email: entryValue(entry, "mail"),
+    };
   } catch (err) {
     if (err instanceof LdapError) throw err;
     if (isInvalid(err)) throw new LdapError("invalid", err);
     throw new LdapError("unavailable", err);
   } finally {
-    client.destroy();
+    await client.unbind().catch(() => {});
+  }
+}
+
+const DIRECTORY_FIELDS = {
+  cpf: () => process.env.LDAP_CPF_ATTRIBUTE || "sAMAccountName",
+  name: () => "displayName",
+  cn: () => "cn",
+  designation: () => "title",
+  department: () => "department",
+  place: () => "physicalDeliveryOfficeName",
+  company: () => "company",
+  email: () => "mail",
+  mobile: () => "mobile",
+  phone: () => "telephoneNumber",
+};
+
+/** Directory listing binds as the signed-in administrator. No service account is used. */
+export function directoryConfigured() {
+  return Boolean(ldapConfigured() && process.env.LDAP_BASE_DN);
+}
+
+/** People in the directory whose CPF starts with, or whose name contains, the text. At most 25. */
+export async function searchDirectory(text, username, password) {
+  const user = normalizeLdapUsername(username);
+  if (!user || !password) throw new LdapError("invalid");
+  if (!directoryConfigured()) throw new LdapError("unavailable");
+  const term = ldapEscapeFilter(String(text).trim());
+  const cpfAttr = DIRECTORY_FIELDS.cpf();
+  const template = process.env.LDAP_DIRECTORY_FILTER
+    || `(&(objectClass=user)(|(${cpfAttr}={{q}}*)(employeeID={{q}})(displayName=*{{q}}*)(cn=*{{q}}*)))`;
+  const filter = template.replaceAll("{{q}}", term);
+  const attributes = [...new Set(Object.values(DIRECTORY_FIELDS).map((field) => field()))];
+  const url = ldapServerUrl();
+  const client = openClient(url);
+  try {
+    await prepareClient(client, url);
+    await client.bind(bindName(user), password);
+    const { searchEntries } = await client.search(process.env.LDAP_BASE_DN, {
+      scope: "sub",
+      filter,
+      attributes,
+      sizeLimit: 25,
+    });
+    const people = [];
+    for (const entry of searchEntries) {
+      const cpf = entryValue(entry, cpfAttr);
+      if (!cpf) continue;
+      people.push({
+        cpf,
+        name: entryValue(entry, "displayName") || entryValue(entry, "cn") || cpf,
+        designation: entryValue(entry, "title") || null,
+        department: entryValue(entry, "department") || null,
+        place: entryValue(entry, "physicalDeliveryOfficeName") || null,
+        company: entryValue(entry, "company") || null,
+        email: entryValue(entry, "mail") || null,
+        mobile: entryValue(entry, "mobile") || entryValue(entry, "telephoneNumber") || null,
+      });
+    }
+    return people;
+  } catch (err) {
+    if (err instanceof LdapError) throw err;
+    if (err?.name === "SizeLimitExceededError") return [];
+    throw new LdapError("unavailable", err);
+  } finally {
+    await client.unbind().catch(() => {});
   }
 }

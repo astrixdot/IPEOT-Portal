@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Download, ExternalLink, FileText } from "lucide-react";
 import { api, errorText } from "../../api";
@@ -10,7 +10,7 @@ import type { Attachment } from "./ProposalForm";
 
 type Milestone = { milestone_id: number; seq: number; milestone_name: string; planned_start: string | null; planned_end: string | null; actual_start: string | null; actual_end: string | null; remarks: string | null };
 
-type Detail = {
+export type Detail = {
   proposal: {
     proposal_id: number;
     proposal_no: string | null;
@@ -29,6 +29,7 @@ type Detail = {
     stage_label: string;
     stage_tone: Tone;
     stage_since: string | null;
+    return_remarks?: string | null;
     first_submitted_at: string | null;
     last_submitted_at: string | null;
     version_no: number | null;
@@ -71,13 +72,13 @@ type Detail = {
       })
     | null;
   switcher: { proposal_id: number; proposal_no: string | null; title: string }[];
+  events?: { action_code: string; remarks: string | null; performed_at: string; performed_by_name: string | null }[];
 };
 
 type TabId = "submission" | "timeline" | "report" | "feedback";
 
 export function WcProposalDetail() {
   const { id } = useParams();
-  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as TabId) || "submission";
   const q = useQuery({ queryKey: ["wc-proposal", id], queryFn: () => api<Detail>(`${WC_API}/proposals/${id}`) });
@@ -121,20 +122,16 @@ export function WcProposalDetail() {
               Revise & resubmit
             </Link>
           ) : null}
-          <label className="flex items-center gap-2 text-[12.5px] text-wc-ink3">
-            Switch project
-            <select className="h-9 w-[340px] max-w-full rounded-[10px] border border-wc-line bg-white px-2.5 text-[13px] text-wc-ink" value={p.proposal_id} onChange={(e) => navigate(`/wc/proposals/${e.target.value}`)}>
-              {!d.switcher.some((s) => s.proposal_id === p.proposal_id) ? <option value={p.proposal_id}>{p.proposal_no || "Draft"}</option> : null}
-              {d.switcher.map((s) => (
-                <option key={s.proposal_id} value={s.proposal_id}>
-                  {(s.proposal_no || "").replace(/^IPEOT\//, "")} · {s.title}
-                </option>
-              ))}
-            </select>
-          </label>
           </>
         }
       />
+
+      {p.status === "RETURNED" ? (
+        <div className="rounded-[14px] border border-[#f3cf62] bg-wc-yellow-soft px-4 py-3 text-[13.5px] text-wc-ink">
+          <p className="font-semibold">IPEOT returned this proposal for changes.</p>
+          <p className="mt-1 whitespace-pre-line">{latestReturn(d) || "No comment was recorded with the return."}</p>
+        </div>
+      ) : null}
 
       <Card bodyClass="grid gap-5 p-5 sm:grid-cols-2 xl:grid-cols-5">
         <Kv k="IPEOT department" v={<DeptChip code={p.department_code} label={p.department_name || "—"} />} />
@@ -236,6 +233,11 @@ function SubmissionTab({ d }: { d: Detail }) {
       </dl>
     </Card>
   );
+}
+
+function latestReturn(d: Detail) {
+  const fromEvent = [...(d.events || [])].reverse().find((event) => event.action_code === "RETURN" && event.remarks);
+  return fromEvent?.remarks || d.proposal.return_remarks || null;
 }
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

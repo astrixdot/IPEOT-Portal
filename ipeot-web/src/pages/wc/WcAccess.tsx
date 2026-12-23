@@ -22,7 +22,7 @@ type AccessUser = {
   scope_installation_ids: number[];
   scope_label: string | null;
   permission_codes: string[] | null;
-  access_status: "ACTIVE" | "EXPIRES" | "EXPIRED" | "REVOKED";
+  access_status: "ACTIVE" | "SCHEDULED" | "EXPIRES" | "EXPIRED" | "REVOKED";
 };
 
 type AccessRequest = {
@@ -48,6 +48,7 @@ type Directory = { user_id: number; cpf_no: string; full_name: string; designati
 
 const ACCESS_TYPES = [
   { code: "L3_PROPOSER", label: "Unscheduled submitter — submits unscheduled projects to IPEOT", short: "Unscheduled submitter", tone: "peach" as const },
+  { code: "WC_L2", label: "L-2 officer — submits unscheduled projects to IPEOT", short: "L-2 officer", tone: "peach" as const },
   { code: "WC_VIEWER", label: "Viewer — status & completed reports only", short: "Viewer", tone: "blue" as const },
 ];
 
@@ -105,7 +106,7 @@ export function WcAccess() {
       return;
     }
     try {
-      setPerson(await api<Directory>(`${WC_API}/directory/${cpf.trim()}`));
+      setPerson(await api<Directory>(`${WC_API}/directory/${cpf.trim()}?for=access`));
     } catch (err) {
       setLookupErr(errorText(err));
     }
@@ -182,7 +183,7 @@ export function WcAccess() {
         title={`Portal Access for ${ctx.data?.workCentre?.work_centre_name || "Work Centre"} Personnel`}
         sub={
           <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="size-4 text-wc-gold" /> Login is through ONGC SSO (domain / CPF + 2FA) — no separate passwords
+            <ShieldCheck className="size-4 text-wc-gold" /> Login uses the officer CPF. The account must already exist.
           </span>
         }
       />
@@ -210,7 +211,7 @@ export function WcAccess() {
                       placeholder="e.g. 100015"
                     />
                     <Btn onClick={fetchSap} className="shrink-0">
-                      <Search className="size-4 text-wc-gold" /> Fetch from SAP
+                      <Search className="size-4 text-wc-gold" /> Look up CPF
                     </Btn>
                   </div>
                 </Field>
@@ -313,8 +314,8 @@ export function WcAccess() {
             }
             bodyClass="p-0"
           >
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-left text-[13px]">
+            <div className="md-sheet overflow-x-auto">
+              <table>
                 <thead>
                   <tr className="border-b border-wc-line-soft bg-wc-panel text-[11.5px] tracking-wide text-wc-ink3 uppercase">
                     <th className="px-5 py-2.5 font-semibold">Name · CPF</th>
@@ -349,6 +350,8 @@ export function WcAccess() {
                             <Pill tone="green" dot>
                               Active
                             </Pill>
+                          ) : u.access_status === "SCHEDULED" ? (
+                            <Pill tone="yellow">Starts {fmtDate(u.valid_from)}</Pill>
                           ) : u.access_status === "EXPIRES" ? (
                             <Pill tone="yellow">Expires {fmtDate(u.valid_to)}</Pill>
                           ) : u.access_status === "EXPIRED" ? (

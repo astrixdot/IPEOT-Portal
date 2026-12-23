@@ -171,8 +171,8 @@ export function WcHistory() {
             }
             bodyClass="p-0"
           >
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[960px] text-left text-[13px]">
+            <div className="md-sheet overflow-x-auto">
+              <table>
                 <thead>
                   <tr className="border-b border-wc-line-soft bg-wc-panel text-[11.5px] tracking-wide text-wc-ink3 uppercase">
                     <th className="px-5 py-2.5 font-semibold">Accession no.</th>

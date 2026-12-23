@@ -19,7 +19,7 @@ cd IPEOT-Portal
 cp env/ipeot.env.example env/ipeot.env
 ```
 
-The example points at `ipeot-postgres` port `5432`, user `digi_user`, password `digi_password`, database `ipeot`. Change `SESSION_SECRET` before anyone else uses the machine. Leave `LDAP_URL` unset to sign in with the users stored in the dump.
+The example points at `ipeot-postgres` port `5432`, user `digi_user`, password `digi_password`, database `ipeot`. Change `SESSION_SECRET` before anyone else uses the machine. Leave `AD_SERVER` and `LDAP_URL` unset to sign in with the users stored in the dump.
 
 `env/ipeot.env` is not committed. On the machine that already uses `digi_postgres_db`, keep that file pointed at the local database (`host.docker.internal` port `5490`). Do not copy the example over it.
 
@@ -39,7 +39,7 @@ A database check is available at http://localhost:3034/ping and should report `"
 
 ## Sign in
 
-With `LDAP_URL` empty, use the seeded accounts. The password for each is `Ipeot@123`.
+In development, the seeded accounts still sign in with `Ipeot@123`, including when LDAP is configured. Production uses the directory when `AD_SERVER` or `LDAP_URL` is set.
 
 | CPF | Role |
 | --- | --- |

@@ -58,7 +58,11 @@ export function PccWorkCentres() {
                         <p>{h.reason}</p>
                         <footer>
                           <Tag tone="gold">{h.status}</Tag>
-                          <button type="button" className="md-btn sm primary" disabled={updateMaster.isPending} onClick={() => updateMaster.mutate(h.handover_id)}>Update master</button>
+                          {h.status === "PCC_UPDATE" || h.status === "PENDING_EFFECTIVE" ? (
+                            <button type="button" className="md-btn sm primary" disabled={updateMaster.isPending} onClick={() => updateMaster.mutate(h.handover_id)}>Update master</button>
+                          ) : (
+                            <span className="text-[12px] text-wc-ink3">Waiting for incoming acceptance and L-1 approval</span>
+                          )}
                         </footer>
                       </article>
                     ))}

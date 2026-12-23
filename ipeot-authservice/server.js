@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import { dbContext, instituteOfCpf, pool, recordAudit } from "./db.js";
 import { sessionMiddleware } from "./session.js";
 import { findActiveUserIdByCpf, sessionPrincipal } from "./directory.js";
-import { LdapError, authenticateLdap } from "./ldap.js";
+import { LdapError, authenticateLdap, directoryConfigured, ldapConfigured, normalizeLdapUsername, searchDirectory } from "./ldap.js";
 
 const app = express();
 const port = Number(process.env.PORT || 9991);
@@ -24,9 +24,10 @@ app.get("/ping", (_req, res) => {
 
 app.get("/api/auth/config", (_req, res) => {
   res.set("Cache-Control", "no-store");
-  const devHint = process.env.NODE_ENV !== "production" && !process.env.LDAP_URL;
+  const devHint = process.env.NODE_ENV !== "production";
   res.json({
-    ldap: Boolean(process.env.LDAP_URL),
+    ldap: ldapConfigured(),
+    directorySearch: directoryConfigured() ? "user" : "portal",
     devHint: devHint ? { cpf: "100010", password: "Ipeot@123" } : null,
   });
 });
@@ -84,15 +85,20 @@ async function localUserId(cpf, password) {
 }
 
 app.post("/api/auth/login", async (req, res, next) => {
-  const cpf = String(req.body?.cpf || "").trim();
+  const cpf = normalizeLdapUsername(req.body?.cpf);
   const password = String(req.body?.password || "");
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(cpf) || !password) {
     return res.status(401).json({ error: "invalid_credentials" });
   }
-  const method = process.env.LDAP_URL ? "ldap" : "local";
+  // Development keeps the seeded CPF passwords so the portal can still be checked
+  // while LDAP is configured. Production uses LDAP only when a directory is set.
+  const allowLocal = process.env.NODE_ENV !== "production" || !ldapConfigured();
   try {
     let userId = null;
-    if (method === "ldap") {
+    let method = "local";
+    if (allowLocal) userId = await localUserId(cpf, password);
+    if (!userId && ldapConfigured()) {
+      method = "ldap";
       try {
         await authenticateLdap(cpf, password);
       } catch (err) {
@@ -105,12 +111,9 @@ app.post("/api/auth/login", async (req, res, next) => {
       }
       userId = await findActiveUserIdByCpf(cpf);
       if (!userId) return res.status(403).json({ error: "user_not_provisioned" });
-    } else {
-      userId = await localUserId(cpf, password);
-      if (!userId) {
-        await recordAudit({ entity: "user", action: "login_failed", instituteId: await instituteOfCpf(cpf), payload: { cpf, method } });
-        return res.status(401).json({ error: "invalid_credentials" });
-      }
+    } else if (!userId) {
+      await recordAudit({ entity: "user", action: "login_failed", instituteId: await instituteOfCpf(cpf), payload: { cpf, method } });
+      return res.status(401).json({ error: "invalid_credentials" });
     }
     if (req.body?.instituteId) {
       await pool.query("SELECT set_config('app.institute_id', $1, true)", [String(req.body.instituteId)]);
@@ -242,6 +245,78 @@ app.post("/api/auth/impersonate/stop", async (req, res, next) => {
   } catch (err) {
     return next(err);
   }
+});
+
+async function portalDirectory(q) {
+  const { rows } = await pool.query(
+    `SELECT u.cpf_no AS cpf, u.full_name AS name, u.designation, u.org_unit_name AS department,
+            w.work_centre_name AS place, NULL::text AS company, u.email, u.mobile_no AS mobile
+     FROM core.user_account u
+     LEFT JOIN master.work_centre w ON w.work_centre_id = u.work_centre_id
+     WHERE u.cpf_no ILIKE $1 || '%' OR u.full_name ILIKE '%' || $1 || '%'
+     ORDER BY u.full_name
+     LIMIT 25`,
+    [q.replace(/[\\%_]/g, (c) => `\\${c}`)],
+  );
+  return rows;
+}
+
+async function directoryResults(req, res, next, q, password) {
+  if (!req.session?.user?.id || req.session.impersonator || !isSysAdmin(req.session.user)) {
+    return res.status(403).json({ error: "forbidden" });
+  }
+  if (q.length < 3 || q.length > 64) return res.status(400).json({ error: "search_too_short" });
+  const instituteId = Number(req.session.managingInstituteId || req.session.user.instituteId) || null;
+  try {
+    let source = "portal";
+    let people;
+    if (directoryConfigured()) {
+      if (!password) return res.status(400).json({ error: "directory_password_required" });
+      try {
+        people = await searchDirectory(q, req.session.user.cpf, password);
+        source = "ldap";
+      } catch (err) {
+        if (err instanceof LdapError && err.kind === "invalid") {
+          return res.status(401).json({ error: "invalid_credentials" });
+        }
+        console.error("ldap directory", err);
+        return res.status(503).json({ error: "directory_unavailable" });
+      }
+    } else {
+      people = await portalDirectory(q);
+    }
+    const cpfs = people.map((person) => person.cpf);
+    if (instituteId) await pool.query("SELECT set_config('app.institute_id', $1, true)", [String(instituteId)]);
+    const { rows: accounts } = cpfs.length
+      ? await pool.query(
+          `SELECT u.cpf_no AS cpf, u.user_id AS "userId", u.is_active AS active,
+                  EXISTS (SELECT 1 FROM core.user_institute_membership m
+                          WHERE m.user_id = u.user_id AND m.institute_id = $2 AND m.status = 'ACTIVE') AS "inWorkflow"
+           FROM core.user_account u WHERE u.cpf_no = ANY($1::text[])`,
+          [cpfs, instituteId],
+        )
+      : { rows: [] };
+    const byCpf = new Map(accounts.map((row) => [row.cpf, row]));
+    return res.json({
+      source,
+      results: people.map((person) => ({ ...person, account: byCpf.get(person.cpf) || null })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// Officer lookup for the administrator's "Add officer" dialog. When LDAP is
+// configured, the administrator binds with their own domain password for that search.
+app.get("/api/auth/directory", async (req, res, next) => {
+  const q = String(req.query.q || "").trim();
+  return directoryResults(req, res, next, q, "");
+});
+
+app.post("/api/auth/directory", async (req, res, next) => {
+  const q = String(req.body?.q || "").trim();
+  const password = String(req.body?.password || "");
+  return directoryResults(req, res, next, q, password);
 });
 
 app.post("/api/auth/logout", (req, res, next) => {

@@ -227,7 +227,7 @@ export function PccShell() {
         </button>
         {rail ? null : (
           <span className="inline-flex items-center gap-2 text-wc-ink3">
-            <ShieldCheck className="size-3.5" /> Signed in via ONGC SSO · 2FA
+            <ShieldCheck className="size-3.5" /> Signed in with CPF
           </span>
         )}
       </div>
