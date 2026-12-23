@@ -21,6 +21,7 @@ type ImportRow = {
   import_row_id: number;
   slide_no: number;
   parsed_title: string;
+  parsed_fields: { slidePart?: number; slideParts?: number } | null;
   fields_found: number;
   parse_status: string;
   department_id: number | null;
@@ -197,7 +198,7 @@ export function WcAwpSubmission() {
     setUploading(true);
     try {
       const r = (await uploadFile(`${WC_API}/submission/import`, file)) as unknown as { slidesFound: number };
-      toast.push(`${r.slidesFound} project slides found`, "Tag each project with department and type of study", "success");
+      toast.push(`${r.slidesFound} project${r.slidesFound === 1 ? "" : "s"} found`, "Tag each project with department and type of study", "success");
       imp.refetch();
     } catch (err) {
       toast.push("Upload failed", errorText(err), "critical");
@@ -417,7 +418,7 @@ export function WcAwpSubmission() {
             <Card>
               <SectionLabel>Step 1</SectionLabel>
               <p className="mt-1 text-[15px] font-semibold text-wc-ink">Download the sample format</p>
-              <p className="mt-1 text-[13px] text-wc-ink2">{cycle?.title || "IPEOT AWP"} template: cover slide, one slide per project (title, background, scope & deliverables, envisaged benefit, project coordinator).</p>
+              <p className="mt-1 text-[13px] text-wc-ink2">{cycle?.title || "IPEOT AWP"} template: cover slide, one slide per project (title, background, scope & deliverables, envisaged benefit, project coordinator). For more than one project, duplicate the project slide; each project is loaded as a separate proposal.</p>
               <a href={`${WC_API}/template?kind=awp`} className={cx(btnClass("outline"), "mt-3")}>
                 <Download className="size-4 text-wc-gold" /> 05.Template_{cycle?.fy_label || "2027-28"}.pptx · download
               </a>
@@ -439,11 +440,14 @@ export function WcAwpSubmission() {
                 <UploadCloud className="size-6 text-wc-gold" />
                 <span className="text-[13.5px] font-semibold text-wc-ink">{uploading ? "Uploading & scanning…" : "Drop PPTX here or browse"}</span>
                 <span className="text-[12px] text-wc-ink3">One file per work centre · max 50 MB</span>
-                <input type="file" accept=".pptx" hidden onChange={(e) => onTemplate(e.target.files?.[0])} disabled={!open} />
+                <input type="file" accept=".pptx" hidden onChange={(e) => {
+                    onTemplate(e.target.files?.[0]);
+                    e.target.value = "";
+                  }} disabled={!open} />
               </label>
               {imp.data?.file ? (
                 <p className="mt-2.5 text-[12.5px] font-medium text-wc-green-ink">
-                  ✓ {imp.data.file.file_name} uploaded · scanned · {imp.data.rows.length} project slides found
+                  ✓ {imp.data.file.file_name} uploaded · scanned · {imp.data.rows.length} project{imp.data.rows.length === 1 ? "" : "s"} found
                 </p>
               ) : null}
             </Card>
@@ -480,7 +484,10 @@ export function WcAwpSubmission() {
                 <tbody>
                   {(imp.data?.rows || []).map((r) => (
                     <tr key={r.import_row_id} className="border-b border-wc-line-soft last:border-0">
-                      <td className="py-2.5 pr-3 font-semibold text-wc-ink2">{r.slide_no}</td>
+                      <td className="py-2.5 pr-3 font-semibold text-wc-ink2">
+                        {r.slide_no}
+                        {(r.parsed_fields?.slideParts ?? 1) > 1 ? <span className="block text-[11px] font-medium whitespace-nowrap text-wc-ink3">project {r.parsed_fields?.slidePart} of {r.parsed_fields?.slideParts}</span> : null}
+                      </td>
                       <td className="py-2.5 pr-3 font-medium text-wc-ink">{r.parsed_title}</td>
                       <td className="py-2.5 pr-3">
                         <Pill tone={r.fields_found >= TOTAL_FIELDS ? "green" : "peach"}>

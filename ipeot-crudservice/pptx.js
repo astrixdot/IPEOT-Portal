@@ -111,13 +111,89 @@ function shapeParagraphs(shapeXml) {
   for (const m of shapeXml.matchAll(/<a:p>([\s\S]*?)<\/a:p>|<a:p\s[^>]*>([\s\S]*?)<\/a:p>/g)) {
     const inner = m[1] ?? m[2] ?? "";
     const text = [...inner.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((t) => unescapeXml(t[1])).join("");
-    paras.push(text);
+    paras.push({ text, auto: /<a:buAutoNum\b/.test(inner) });
   }
   return paras;
 }
 
-function isHint(value) {
-  return /^\[.*\]$/.test(value.trim());
+const TEMPLATE_HINTS = new Set([
+  "Name of the work centre",
+  "Asset / Plant / Services",
+  "Name · CPF no.",
+  "Number",
+  "Project title",
+  "Background, reasons and challenges",
+  "Scope of work and expected deliverables",
+  "Envisaged benefit",
+  "Name · Designation · CPF no. · Mobile no.",
+  "Urgency",
+]);
+
+// An untouched "[hint]" is blank; text typed inside the brackets is an answer.
+function cleanValue(value) {
+  const text = value.trim();
+  const inner = text.match(/^\[([^[\]]*)\]$/)?.[1].trim();
+  if (inner === undefined) return text;
+  return TEMPLATE_HINTS.has(inner) ? "" : inner;
+}
+
+// Splits "1. … 2. …" (typed, or PowerPoint's automatic numbering) into its items; null when it is not such a list.
+function numberedItems(paras) {
+  const items = [];
+  for (const { text, auto } of paras) {
+    const typed = text.match(/^\s*\(?(\d{1,2})[.)]\s*(?=\D)(.+)$/);
+    const next = items.length + 1;
+    if (typed && Number(typed[1]) === next) items.push([typed[2]]);
+    else if (auto) items.push([text]);
+    else if (items.length === 0) return null;
+    else items[items.length - 1].push(text);
+  }
+  return items.length > 1 ? items.map((lines) => cleanValue(lines.join("\n"))) : null;
+}
+
+// Groups the labelled boxes of one slide into projects, so a second set of boxes does not overwrite the first.
+function groupBoxes(boxes) {
+  const titles = boxes.filter((b) => b.key === "title").length;
+  if (titles < 2) {
+    const group = {};
+    for (const b of boxes) if (!group[b.key]?.length) group[b.key] = b.paras;
+    return [group];
+  }
+  // Boxes pasted project by project: each title starts the next project.
+  const inOrder = [];
+  let clean = boxes[0].key === "title";
+  for (const b of boxes) {
+    if (b.key === "title") inOrder.push({});
+    const group = inOrder[inOrder.length - 1];
+    if (!group || b.key in group) {
+      clean = false;
+      break;
+    }
+    group[b.key] = b.paras;
+  }
+  if (clean) return inOrder;
+  // Boxes copied field by field: the nth box of a label belongs to the nth project.
+  const byCount = Array.from({ length: titles }, () => ({}));
+  const seen = {};
+  for (const b of boxes) {
+    const n = seen[b.key] ?? 0;
+    seen[b.key] = n + 1;
+    const group = byCount[Math.min(n, titles - 1)];
+    group[b.key] = [...(group[b.key] || []), ...b.paras];
+  }
+  return byCount;
+}
+
+// One group of boxes is one project, unless its title box holds a numbered list of titles.
+function projectsFromGroup(group) {
+  const whole = Object.fromEntries(Object.entries(group).map(([key, paras]) => [key, cleanValue(paras.map((p) => p.text).join("\n"))]));
+  const titles = group.title && numberedItems(group.title);
+  if (!titles) return [whole];
+  // A field without a matching list is shared: every project keeps its full text.
+  const lists = Object.fromEntries(Object.entries(group).map(([key, paras]) => [key, numberedItems(paras)]));
+  return titles.map((_, i) =>
+    Object.fromEntries(Object.keys(group).map((key) => [key, lists[key]?.length === titles.length ? lists[key][i] : whole[key]])),
+  );
 }
 
 function slideOrder(files) {
@@ -128,28 +204,29 @@ function slideOrder(files) {
   return ids.map((id) => `ppt/${target.get(id)}`).filter((path) => files.has(path));
 }
 
+// Returns one entry per project; a slide that carries several projects yields several entries with the same slideNo.
 export function parsePptx(buf) {
   const files = readZip(buf);
   const slides = [];
   slideOrder(files).forEach((path, index) => {
     const xml = files.get(path).toString("utf8");
-    const fields = {};
-    for (const shape of xml.matchAll(/<p:sp>[\s\S]*?<\/p:sp>/g)) {
-      const paras = shapeParagraphs(shape[0]).filter((p) => p.trim() !== "");
+    const boxes = [];
+    for (const shape of xml.matchAll(/<p:sp(?:\s[^>]*)?>[\s\S]*?<\/p:sp>/g)) {
+      const paras = shapeParagraphs(shape[0]).filter((p) => p.text.trim() !== "");
       if (paras.length === 0) continue;
-      let label = paras[0].trim();
+      let label = paras[0].text.trim();
       let rest = paras.slice(1);
       const inline = label.match(/^([^:]{3,80}):\s*(.+)$/);
       if (inline && rest.length === 0) {
         label = inline[1];
-        rest = [inline[2]];
+        rest = [{ text: inline[2], auto: false }];
       }
       const hit = FIELD_LABELS.find(([, re]) => re.test(label.replace(/:$/, "")));
       if (!hit) continue;
-      const value = rest.join("\n").trim();
-      fields[hit[0]] = value && !isHint(value) ? value : "";
+      boxes.push({ key: hit[0], paras: rest });
     }
-    slides.push({ slideNo: index + 1, fields });
+    const projects = groupBoxes(boxes).flatMap(projectsFromGroup);
+    projects.forEach((fields, i) => slides.push({ slideNo: index + 1, part: i + 1, parts: projects.length, fields }));
   });
   return slides;
 }

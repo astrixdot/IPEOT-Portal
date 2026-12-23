@@ -925,7 +925,7 @@ router.post(
           submission.submission_id,
           s.slideNo,
           s.fields.title || `(untitled slide ${s.slideNo})`,
-          JSON.stringify({ ...s.fields, missing, sourceDocumentId: docId }),
+          JSON.stringify({ ...s.fields, missing, sourceDocumentId: docId, slidePart: s.part, slideParts: s.parts }),
           count,
           missing.length ? "INCOMPLETE" : "PARSED",
         ],
@@ -952,7 +952,7 @@ router.get(
       `SELECT r.*, d.department_name, pt.type_name FROM pragati.submission_import_row r
        LEFT JOIN master.department d ON d.department_id = r.department_id
        LEFT JOIN master.project_type pt ON pt.project_type_id = r.project_type_id
-       WHERE r.submission_id = $1 ORDER BY r.slide_no`,
+       WHERE r.submission_id = $1 ORDER BY r.slide_no, r.import_row_id`,
       [sub.rows[0].submission_id],
     );
     const file = sub.rows[0].source_document_id
@@ -1012,7 +1012,7 @@ router.post(
     const only = req.body?.rowId ? [Number(req.body.rowId)] : null;
     const rows = await c.query(
       `SELECT * FROM pragati.submission_import_row WHERE submission_id = $1 AND proposal_id IS NULL ${only ? "AND import_row_id = ANY($2)" : ""}
-       ORDER BY slide_no`,
+       ORDER BY slide_no, import_row_id`,
       only ? [submission.submission_id, only] : [submission.submission_id],
     );
     const created = [];
