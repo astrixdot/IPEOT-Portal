@@ -67,11 +67,12 @@ async function prepareClient(client, url) {
   }
 }
 
-function bindName(user) {
-  const netbios = String(process.env.LDAP_NETBIOS_DOMAIN || "").trim();
-  if (netbios) return `${netbios}\\${user}`;
+/** Bind as CPF@LDAP_UPN_SUFFIX when that suffix is set. */
+export function ldapBindName(user) {
   const suffix = String(process.env.LDAP_UPN_SUFFIX || "").trim();
   if (suffix) return `${user}@${suffix}`;
+  const netbios = String(process.env.LDAP_NETBIOS_DOMAIN || "").trim();
+  if (netbios) return `${netbios}\\${user}`;
   return user;
 }
 
@@ -93,7 +94,7 @@ export async function authenticateLdap(username, password) {
   const client = openClient(url);
   try {
     await prepareClient(client, url);
-    await client.bind(bindName(user), password);
+    await client.bind(ldapBindName(user), password);
     const { searchEntries } = await client.search(process.env.LDAP_BASE_DN, {
       scope: "sub",
       filter: new EqualityFilter({ attribute: "sAMAccountName", value: user }),
@@ -148,7 +149,7 @@ export async function searchDirectory(text, username, password) {
   const client = openClient(url);
   try {
     await prepareClient(client, url);
-    await client.bind(bindName(user), password);
+    await client.bind(ldapBindName(user), password);
     const { searchEntries } = await client.search(process.env.LDAP_BASE_DN, {
       scope: "sub",
       filter,
